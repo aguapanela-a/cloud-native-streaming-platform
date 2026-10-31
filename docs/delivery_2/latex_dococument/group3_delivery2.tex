@@ -53,19 +53,414 @@ C4 Level 1 diagram with all external actors and interactions
 \end{figure}
 
 \section{Architecture Diagram:}
-Service decomposition diagram showing all services, groupings, and interaction topology
+The platform uses a microservices architecture: the system is divided into small, independently deployable services, each responsible for a specific business capability and owning its data. Services communicate through defined APIs or events instead of directly accessing one another's data.
+
+This approach was selected to address the workload and availability goals in Delivery 1. Independent services can scale according to their request volume, while failures can be isolated instead of bringing down the entire application. The trade-off is additional deployment and communication complexity, which is addressed through explicit service boundaries and communication contracts.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../figures/software_architecture.pdf}
+\caption{\centering Software architecture and service interactions.}
+\label{fig:software-architecture}
+\end{figure}
+
+\subsection{Service Catalog}
+\noindent Each service below owns its listed business data. Other services must use its API or events; they must not write directly to its data store.
+
+\subsubsection{Responsibilities}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{User Management}\\
+    \textbf{Does:} Registers customers and manages personal profile information and account status.\\
+    \textbf{Does not:} Store or change credentials. Role changes are outside the proposed scope; see the RF-10 note below.
+
+    \item \textbf{Membership Management}\\
+    \textbf{Does:} Manages membership plans and lifecycle, including activation, renewal, expiration, cancellation, status, and history.\\
+    \textbf{Does not:} Process payments.
+
+    \item \textbf{Payment Service}\\
+    \textbf{Does:} Initiates membership payments and keeps transaction history.\\
+    \textbf{Does not:} Delete payment records; a failed payment changes the transaction status.
+
+    \item \textbf{Playback Service}\\
+    \textbf{Does:} Validates membership and content availability, requests a playback manifest, and publishes playback behavior.\\
+    \textbf{Does not:} Deliver video segments or call User Behavior directly.
+
+    \item \textbf{Catalog Service}\\
+    \textbf{Does:} Builds general, searchable, and personalized catalogs from metadata and recommendation results.\\
+    \textbf{Does not:} Access or deliver multimedia files.
+
+    \item \textbf{Content Management}\\
+    \textbf{Does:} Manages content metadata, media references, and content lifecycle.\\
+    \textbf{Does not:} Permanently delete content; deletion is logical.
+
+    \item \textbf{User Behavior Service}\\
+    \textbf{Does:} Consumes behavior events and exposes customer behavior history.\\
+    \textbf{Does not:} Receive playback events through direct calls from Playback; these are delivered through the event broker.
+
+    \item \textbf{Reports Service}\\
+    \textbf{Does:} Stores and serves analyst-prepared reports, including customer growth, most-watched content, watch time, completion rate, and popularity by genre.\\
+    \textbf{Does not:} Run arbitrary customer queries to generate reports.
+
+    \item \textbf{Event Broker}\\
+    \textbf{Does:} Delivers events and queued messages to consumers.\\
+    \textbf{Does not:} Own the authoritative customer, content, or behavior records.
+
+    \item \textbf{Identity Provider (external)}\\
+    \textbf{Does:} Manages credentials, authentication, password changes, and access/refresh token issuance.\\
+    \textbf{Does not:} Own customer profiles or membership records.
+
+    \item \textbf{Streaming (external)}\\
+    \textbf{Does:} Delivers video as small segments and buffers them at the client, allowing playback to begin without downloading the complete title.\\
+    \textbf{Does not:} Manage content metadata.
+
+    \item \textbf{Recommendation Engine (external)}\\
+    \textbf{Does:} Uses behavior events and content metadata to generate personalized recommendations.\\
+    \textbf{Does not:} Own the authoritative behavior or content records.
+
+    \item \textbf{Payment Gateway (external)}\\
+    \textbf{Does:} Processes financial transactions and returns payment outcomes.\\
+    \textbf{Does not:} Manage membership state.
+\end{itemize}
+
+\subsubsection{APIs and event interfaces}
+The following list shows the proposed REST endpoints and their purpose. Event topic names are also proposed.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{User Management}
+    \begin{itemize}
+        \item \texttt{POST /users/register} --- Register a customer.
+        \item \texttt{POST /users} --- Create a user administratively.
+        \item \texttt{GET /users} --- List or query users.
+        \item \texttt{GET /users/:id} --- Retrieve a user profile.
+        \item \texttt{PUT /users/:id} --- Update a user profile.
+        \item \texttt{DELETE /users/:id} --- Deactivate an account without erasing its record.
+    \end{itemize}
+
+    \item \textbf{Membership Management}
+    \begin{itemize}
+        \item \texttt{POST /memberships/:customerId} --- Create or activate a membership.
+        \item \texttt{GET /memberships/:customerId} --- Retrieve a customer's membership.
+        \item \url{GET /memberships?state=:state} --- Query memberships by state.
+        \item \texttt{PUT /memberships/:customerId} --- Update a membership or its status.
+        \item \texttt{DELETE /memberships/:customerId} --- Cancel a membership.
+    \end{itemize}
+
+    \item \textbf{Payment Service}
+    \begin{itemize}
+        \item \texttt{POST /payments} --- Initiate a payment.
+        \item \texttt{GET /payments} --- List payment records.
+        \item \texttt{GET /payments/:id} --- Retrieve a payment and its status.
+    \end{itemize}
+
+    \item \textbf{Playback Service}
+    \begin{itemize}
+        \item \texttt{POST /playback} --- Validate access and start playback by returning a playback reference.
+    \end{itemize}
+
+    \item \textbf{Catalog Service}
+    \begin{itemize}
+        \item \texttt{GET /catalog} --- Retrieve a general catalog.
+        \item \texttt{GET /catalog/:customerId} --- Retrieve a personalized catalog.
+        \item \url{GET /catalog/search?keyword=:term&genre=:genre} --- Search by keyword and/or genre.
+    \end{itemize}
+
+    \item \textbf{Content Management}
+    \begin{itemize}
+        \item \texttt{POST /contents} --- Create a content item and its metadata.
+        \item \texttt{GET /contents/:contentId} --- Retrieve content metadata.
+        \item \texttt{PATCH /contents/:contentId} --- Update content metadata or media reference.
+        \item \texttt{DELETE /contents/:contentId} --- Logically delete a content item.
+        \item \url{GET /internal/contents/:contentId/playback-manifest} --- Return the internal playback manifest/reference.
+    \end{itemize}
+
+    \item \textbf{User Behavior Service}
+    \begin{itemize}
+        \item \texttt{GET /customers/:customerId/behavior} --- Retrieve authorized behavior history.
+    \end{itemize}
+
+    \item \textbf{Reports Service}
+    \begin{itemize}
+        \item \texttt{POST /reports} --- Register an analyst-prepared report.
+        \item \texttt{GET /reports} --- List available reports.
+        \item \texttt{GET /reports/:reportId} --- Retrieve a report.
+    \end{itemize}
+
+    \item \textbf{Event Broker}
+    \begin{itemize}
+        \item \texttt{playback.behavior} (event) --- Playback start, pause, resume, progress, completion, or abandonment.
+        \item \texttt{customer.events} (event) --- Customer registration and profile changes.
+        \item \texttt{content.events} (event) --- Content metadata and media-reference changes.
+        \item \texttt{catalog.events} (event) --- Search and catalog activity.
+        \item \texttt{reports.data-requests} (queue) --- Request report input from Content Management.
+    \end{itemize}
+
+    \item \textbf{Identity Provider (external)}
+    \begin{itemize}
+        \item \texttt{POST /auth/login} --- Authenticate a user and issue tokens.
+        \item \texttt{POST /auth/change-password} --- Change user credentials.
+        \item \texttt{POST /auth/refresh-token} --- Issue a refreshed access token.
+    \end{itemize}
+
+    \item \textbf{Streaming (external):} No endpoint was specified in the proposal; it delivers video segments using the playback reference.
+    \item \textbf{Recommendation Engine (external):} No endpoint was specified in the proposal; it returns recommendation IDs for a customer.
+    \item \textbf{Payment Gateway (external):} No endpoint was specified in the proposal; it processes a payment and returns its outcome.
+\end{itemize}
+
+\subsubsection{Data owned}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{User Management:} Customer profile and account information, including name, email, account status, and identity-provider subject reference. It does not own credentials.
+    \item \textbf{Membership Management:} Membership plans, current membership state, validity periods, and membership history. Customer and payment IDs are references, not cross-service foreign keys.
+    \item \textbf{Payment Service:} Platform transaction records, including customer reference, amount, item, timestamp, payment ID, and payment status.
+    \item \textbf{Playback Service:} No persistent business data is assigned in this design.
+    \item \textbf{Catalog Service:} No persistent business data is assigned in this design; it composes metadata and recommendation responses.
+    \item \textbf{Content Management:} Content metadata and canonical media references.
+    \item \textbf{User Behavior Service:} Historical, non-structured customer behavior events.
+    \item \textbf{Reports Service:} Analyst-prepared reports and their report metadata.
+    \item \textbf{Event Broker:} No authoritative business records. Any temporary message retention is for delivery and does not replace the owning service's data.
+    \item \textbf{Identity Provider (external):} User credentials and authentication state.
+    \item \textbf{Streaming (external):} Delivery references and transient delivery/buffering state; original media and metadata remain under their respective owners.
+    \item \textbf{Recommendation Engine (external):} Derived recommendation outputs and internal recommendation state; source behavior and content remain owned by their platform services.
+    \item \textbf{Payment Gateway (external):} Gateway-side transaction processing records. The Payment Service separately owns the platform's payment history.
+\end{itemize}
+
+\subsubsection{Dependencies}
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{3.1cm}|p{3.5cm}|p{8.5cm}|}
+\caption{Service dependencies}
+\label{tab:service-dependencies} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} & \textcolor{white}{\textbf{Depends on}} & \textcolor{white}{\textbf{Purpose}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} & \textcolor{white}{\textbf{Depends on}} & \textcolor{white}{\textbf{Purpose}} \\ \hline
+\endhead
+User Management & Identity Provider; Event Broker & Authentication/authorization and publication of customer events. \\ \hline
+Membership Management & Identity Provider; Payment Service; Playback Service & Authorization, payment outcome association, and membership-state validation requests. \\ \hline
+Payment Service & Identity Provider; User Management; Payment Gateway; Membership Management & Authorization, customer reference, payment processing, and membership update after payment. \\ \hline
+Playback Service & Identity Provider; Membership Management; Content Management; Streaming; Event Broker & Authorization, entitlement validation, playback manifest retrieval, media delivery, and behavior event publication. \\ \hline
+Catalog Service & Content Management; Recommendation Engine; Event Broker & Retrieve metadata, request personalized recommendation IDs, and publish catalog activity. Catalog is excluded from the proposed Auth permission dependency. \\ \hline
+Content Management & Identity Provider; Event Broker & Authorization and publication of metadata/media-reference changes. \\ \hline
+User Behavior Service & Identity Provider; Event Broker & Authorization for history access and consumption of behavior/customer/content/catalog events. \\ \hline
+Reports Service & Identity Provider; Content Management (through message queue) & Authorization and retrieval of report input without blocking on a synchronous request. \\ \hline
+Event Broker & Producers and consumers & Receives published events and routes them to subscribed consumers. \\ \hline
+Identity Provider & No platform service dependency specified & Provides external authentication and token issuance. \\ \hline
+Streaming & Content Management & Uses the content's media reference to deliver video segments. \\ \hline
+Recommendation Engine & Event Broker; Content Management & Consumes behavior events and content metadata to produce recommendations. \\ \hline
+Payment Gateway & No platform service dependency specified & Processes payment requests received from Payment Service. \\ \hline
+\end{longtable}
+\normalsize
+
+\subsubsection{Scaling characteristics}
+The estimates below are initial design assumptions, not measured capacity. The peak workload in Delivery 1 is approximately three times the normal request workload, but this does not imply that every service needs exactly three times as many instances. Load testing and the selected external providers must validate final counts.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{2.6cm}|p{1.7cm}|p{5.5cm}|p{2.3cm}|p{2.7cm}|}
+\caption{Service scaling characteristics and initial instance estimates}
+\label{tab:service-scaling} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{State}} &
+\textcolor{white}{\textbf{Primary scaling drivers}} &
+\textcolor{white}{\textbf{Normal load}} &
+\textcolor{white}{\textbf{Peak load}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{State}} &
+\textcolor{white}{\textbf{Primary scaling drivers}} &
+\textcolor{white}{\textbf{Normal load}} &
+\textcolor{white}{\textbf{Peak load}} \\ \hline
+\endhead
+User Management & Stateless & Request volume and RNF-07/RNF-08 latency. & 3 instances (estimate). & 3--6 instances (estimate). \\ \hline
+Membership Management & Stateless & Request volume and latency; additional membership checks from Payment and Playback. & 3 instances (estimate). & 3--9 instances (estimate). \\ \hline
+Payment Service & Stateless API; durable transactions & Incoming payment volume, queued work, gateway latency and rate limits. & TBD after gateway selection and load testing. & TBD; depends on gateway capacity and backlog. \\ \hline
+Playback Service & Stateless & Playback request volume and end-to-end first-frame latency; RNF-13/RNF-14. & 3 instances (provisional). & Up to 9 instances (provisional). \\ \hline
+Catalog Service & Stateless & Request volume, CPU for metadata processing, and latency of Content Management/Recommendation Engine; RNF-09--RNF-12. & 3 instances (provisional). & Up to 9 instances (provisional). \\ \hline
+Content Management & Stateless API & Request volume and RNF-07/RNF-08 latency. & 3 instances (estimate). & 3--6 instances (estimate). \\ \hline
+User Behavior Service & Stateless consumers; persistent event history & CPU, memory, event throughput, queue depth, oldest-event age, and storage capacity. & 3 instances (estimate). & 3--6 instances (estimate). \\ \hline
+Reports Service & Stateless workers; persistent report records & Report size, CPU/memory consumption, and execution time. Infrequent use does not require massive scaling. & TBD; modest capacity expected. & TBD after report workload measurement. \\ \hline
+Event Broker & Stateful message retention; scalable consumers & Event throughput, queue depth, oldest-event age, and retention. & TBD after workload measurement. & TBD after workload measurement. \\ \hline
+Identity Provider & Provider-dependent & Authentication request volume, latency, quotas, and provider availability. & Set by selected provider. & Set by selected provider. \\ \hline
+Streaming & Provider-dependent delivery infrastructure & Concurrent streams, bandwidth, segment delivery latency, and buffering demand. & Set by selected provider. & Set by selected provider. \\ \hline
+Recommendation Engine & Provider-dependent processing & Recommendation request volume, model computation, and event processing. & Set by selected implementation. & Set by selected implementation. \\ \hline
+Payment Gateway & Provider-dependent & Payment volume, provider rate limits, and transaction latency. & Set by selected provider. & Set by selected provider. \\ \hline
+\end{longtable}
+\normalsize
+
+\noindent\textbf{Traceability note:} Delivery 1 RF-10 requires administrators to manage user accounts and roles, while the proposed User Management scope excludes role changes. The role-management endpoint and its owner therefore remain to be decided; a suitable option is to assign role administration to the Identity Provider and keep profile/account operations in User Management.
 
 \section{Data Architecture}
-Storage strategy per service, data models, consistency requirements, and transaction boundaries
 
 \section{Communication Architecture}
-Communication matrix or diagram with sync/async justification for each interaction
+\subsection{Synchronous interactions}
+REST is used when the caller needs an immediate result. The normal-operation target for the listed service calls is 500 ms; each call must also have a bounded timeout and surface failures to its caller.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{2.4cm}|p{2.7cm}|p{5.3cm}|p{2.2cm}|}
+\caption{Synchronous communication matrix}
+\label{tab:sync-communication} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Caller}} &
+\textcolor{white}{\textbf{Callee}} &
+\textcolor{white}{\textbf{Operation}} &
+\textcolor{white}{\textbf{Protocol / target}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Caller}} &
+\textcolor{white}{\textbf{Callee}} &
+\textcolor{white}{\textbf{Operation}} &
+\textcolor{white}{\textbf{Protocol / target}} \\ \hline
+\endhead
+Payment Service & Membership Management & Associate the payment ID with the membership and update its state after payment. & REST / 500 ms \\ \hline
+Playback Service & Membership Management & Validate the customer's membership before playback. & REST / 500 ms \\ \hline
+Catalog Service & Content Management & Retrieve content metadata and media references for catalog results. & REST / 500 ms \\ \hline
+Playback Service & Content Management & Request the internal playback manifest for a content item. & REST / 500 ms \\ \hline
+Payment Service & Payment Gateway & Submit a membership payment and obtain the gateway response. & REST / 500 ms \\ \hline
+Catalog Service & Recommendation Engine & Request recommendation IDs for a personalized catalog. & REST / 500 ms \\ \hline
+\end{longtable}
+\normalsize
+
+\subsection{Asynchronous interactions}
+The event broker decouples behavior producers from consumers. Events use at-least-once delivery; consumers must therefore be idempotent and tolerate duplicates. The report-input queue decouples report requests from Content Management.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{2.6cm}|p{4cm}|p{4.2cm}|p{2.5cm}|}
+\caption{Asynchronous communication matrix}
+\label{tab:async-communication} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Producer}} &
+\textcolor{white}{\textbf{Event / channel}} &
+\textcolor{white}{\textbf{Consumers}} &
+\textcolor{white}{\textbf{Delivery}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Producer}} &
+\textcolor{white}{\textbf{Event / channel}} &
+\textcolor{white}{\textbf{Consumers}} &
+\textcolor{white}{\textbf{Delivery}} \\ \hline
+\endhead
+Playback Service & Playback behavior: start, pause, resume, progress, completed, or abandoned. & User Behavior Service and Recommendation Engine. & Event broker; at-least-once. \\ \hline
+User Management & Customer registration or profile-change events. & User Behavior Service and Recommendation Engine. & Event broker; at-least-once. \\ \hline
+Content Management & Content metadata and media-reference changes. & User Behavior Service and Recommendation Engine. & Event broker; at-least-once. \\ \hline
+Catalog Service & Search and catalog activity events. & User Behavior Service and Recommendation Engine. & Event broker; at-least-once. \\ \hline
+Reports Service & \texttt{reports.data-requests} (request report input). & Content Management. & Message queue; exactly-once processing is intended. \\ \hline
+\end{longtable}
+\normalsize
+
+\noindent Asynchronous behavior and metadata events avoid adding non-essential processing to playback and catalog responses and allow consumers to process events independently. The report queue avoids making report generation wait for synchronous data retrieval. The payment flow is currently synchronous to the gateway and membership service; the payment result's asynchronous callback or retry workflow is not yet specified.
 
 \section{Architecture Decision Records}
-Minimum five ADRs covering the most significant design decisions
+\subsection{ADR-01: Microservices architecture}
+\textbf{Decision:} Decompose the platform into independently deployable microservices.
+
+\textbf{Context:} RNF-01--RNF-05 define large membership, concurrency, and request volumes; RNF-15/RNF-16 set a 99.99\% availability target. Independent scaling and fault isolation support these goals.
+
+\textbf{Alternatives considered:} A monolith would reduce initial development effort but scale and fail as a single unit. An entirely event-driven architecture would reduce temporal coupling but add infrastructure and processing complexity.
+
+\textbf{Rationale:} Microservices permit independent scaling and allow unaffected services to continue when a component fails.
+
+\textbf{Trade-offs:} More deployment, monitoring, and inter-service communication complexity.
+
+\textbf{Consequences:} Services require clear API/event contracts, ownership boundaries, and independent operational support.
+
+\subsection{ADR-02: Request-driven core workflows}
+\textbf{Decision:} Use synchronous request-response communication for core operations that require an immediate result, and asynchronous events for non-blocking behavior and metadata processing.
+
+\textbf{Context:} RNF-04/RNF-05 define high request volumes; RNF-07--RNF-14 set API and playback response-time targets. Payment and membership operations also need an explicit outcome.
+
+\textbf{Alternatives considered:} An entirely event-driven workflow would decouple services but delay responses and require queue infrastructure. An entirely synchronous workflow would couple all event consumers to the request path.
+
+\textbf{Rationale:} Playback authorization, catalog retrieval, and payment initiation need timely responses, while behavior events can be processed independently.
+
+\textbf{Trade-offs:} Synchronous calls create temporal coupling and cascading-latency risks; asynchronous events introduce eventual consistency and duplicate processing.
+
+\textbf{Consequences:} Apply bounded timeouts to REST calls and idempotent consumers to at-least-once events. Define the payment completion callback/retry workflow before implementation.
+
+\subsection{ADR-03: Key-value NoSQL for behavior history}
+\textbf{Decision:} Store customer behavior as individual JSON events in a key-value NoSQL store.
+
+\textbf{Context:} RF-08 requires personalized recommendations. Events from multiple services can have different structures and must be retained for recommendation processing.
+
+\textbf{Alternatives considered:} A relational database would enforce a fixed schema; a document database would group related events into larger documents.
+
+\textbf{Rationale:} Individual key-value event records accept varied event payloads without requiring a fixed relational structure or growing customer documents.
+
+\textbf{Trade-offs:} Cross-event and analytical queries are more complex and depend on suitable access keys.
+
+\textbf{Consequences:} Define stable customer/event identifiers and event-versioning rules; the Recommendation Engine consumes events without becoming the authoritative owner of behavior history.
+
+\subsection{ADR-04: Object storage for multimedia}
+\textbf{Decision:} Store video assets in object storage and keep searchable metadata and references in Content Management.
+
+\textbf{Context:} RF-07 requires streaming titles without prior full downloads; video assets are large and differ from structured metadata.
+
+\textbf{Alternatives considered:} A relational database is unsuitable for large media payloads. File or block storage was considered but does not fit the proposed media-reference and segmented-delivery workflow as well.
+
+\textbf{Rationale:} Object storage is suited to large media objects, while a separate metadata interface supports search and playback-reference retrieval.
+
+\textbf{Trade-offs:} Media storage can grow substantially, and metadata and media references must remain consistent.
+
+\textbf{Consequences:} Content Management must govern media references and lifecycle; Streaming delivers segments and buffers them at the client.
+
+\subsection{ADR-05: External identity provider and separate account domains}
+\textbf{Decision:} Delegate credential management and authentication to an external identity provider, while keeping User Management and Membership Management as separate services with distinct data ownership.
+
+\textbf{Context:} RF-03/RF-04 cover authentication and credential changes; RF-06/RF-10 cover profiles and administration; RF-01/RF-05 cover registration and membership lifecycle. RNF-07/RNF-08 set response-time targets and RNF-15/RNF-16 define availability goals.
+
+\textbf{Alternatives considered:} Implement authentication internally; combine account and membership operations into one service; or keep separate services sharing a database.
+
+\textbf{Rationale:} Delegation avoids building a custom credential system. Separate services preserve the distinct profile and membership responsibilities and avoid database-level coupling.
+
+\textbf{Trade-offs:} The platform depends on the identity provider's availability and interfaces, and separate services require explicit communication contracts.
+
+\textbf{Consequences:} User Management stores the external identity subject but not credentials. Services must validate trusted tokens and enforce authorization; customer and membership links use stable IDs and APIs/events, not cross-service foreign keys.
 
 \section{Requirements Traceability:}
-Table mapping each functional requirement (FR-XX) from Delivery 1 to the service(s) responsible for satisfying it
+\noindent Delivery 1 labels its functional requirements as \texttt{RF-01}--\texttt{RF-12}; those identifiers are retained below.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{1.5cm}|p{6.5cm}|p{6cm}|}
+\caption{Functional requirements traceability}
+\label{tab:requirements-traceability} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{ID}} &
+\textcolor{white}{\textbf{Delivery 1 requirement}} &
+\textcolor{white}{\textbf{Responsible service(s)}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{ID}} &
+\textcolor{white}{\textbf{Delivery 1 requirement}} &
+\textcolor{white}{\textbf{Responsible service(s)}} \\ \hline
+\endhead
+RF-01 & Register a customer through paid membership. & User Management, Payment Service, Membership Management, and Identity Provider. \\ \hline
+RF-02 & Process membership payments using online payment methods. & Payment Service and Payment Gateway; Membership Management records the resulting membership state. \\ \hline
+RF-03 & Authenticate users with email and password. & Identity Provider (Auth). \\ \hline
+RF-04 & Allow users to update their access credentials. & Identity Provider (Auth). \\ \hline
+RF-05 & Allow customers to cancel an active membership. & Membership Management. \\ \hline
+RF-06 & Allow users to update personal profile information. & User Management. \\ \hline
+RF-07 & Stream a movie or episode without prior full download. & Playback Service, Membership Management, Content Management, and Streaming. \\ \hline
+RF-08 & Provide personalized and timely content recommendations. & Catalog Service, Recommendation Engine, Event Broker, and User Behavior Service. \\ \hline
+RF-09 & Allow operations personnel to manage catalog content. & Content Management. \\ \hline
+RF-10 & Allow administrators to manage user accounts and roles. & User Management and Identity Provider (authentication/authorization). \\ \hline
+RF-11 & Allow data analysts to view streaming and other reports. & Reports Service, with report inputs from Content Management and behavior events. \\ \hline
+RF-12 & Allow customers to search the movie and series catalog. & Catalog Service and Content Management. \\ \hline
+\end{longtable}
+\normalsize
 
 
 \begin{thebibliography}{99}
