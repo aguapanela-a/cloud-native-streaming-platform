@@ -18,8 +18,7 @@
 \usepackage{colortbl}
 \usepackage[hidelinks]{hyperref}
 \usepackage{tikz}
-\usetikzlibrary{positioning, fit, arrows.meta, calc}
-\usepackage{enumitem}
+\usetikzlibrary{positioning, fit, arrows.meta, calc, shapes.multipart} \usepackage{enumitem}
 \usepackage{placeins}
 
 
@@ -296,6 +295,229 @@ Payment Gateway & Provider-dependent & Payment volume, provider rate limits, and
 \noindent\textbf{Traceability note:} Delivery 1 RF-10 requires administrators to manage user accounts and roles, while the proposed User Management scope excludes role changes. The role-management endpoint and its owner therefore remain to be decided; a suitable option is to assign role administration to the Identity Provider and keep profile/account operations in User Management.
 
 \section{Data Architecture}
+
+\noindent This section defines the data architecture for the four services in the platform that were assigned a relational database: \textbf{User Management}, \textbf{Membership Management}, \textbf{Payment Service} and \textbf{Reports Service}. These are the services that, in the architecture diagram (Figure~\ref{fig:software-architecture}) and the Data Owned subsection (3.1.3), manage structured, well-defined records with explicit fields, predictable relationships between them, and a need for referential and transactional integrity --- which is why a relational model was selected for each one, instead of the document/key-value stores used elsewhere in the platform (Content Management, User Behavior).
+
+\noindent For every service, we justify the storage choice, sketch its schema, state its consistency requirement, and define its transaction boundaries, following the ``one owning service per data item'' rule already established in Section~3.1.3: no two services share a database, and a service never writes directly into another service's tables.
+
+\subsection{User Management}
+
+\textbf{Storage type: Relational (RDBMS).}\\
+User Management owns a small, highly structured set of attributes per customer (profile fields, account status, and a reference to the external identity-provider subject --- Section~3.1.3). These attributes have a fixed shape, are queried by exact match (by id or by status, RF-10), and must stay internally consistent (e.g., an account cannot be simultaneously \texttt{active} and \texttt{deactivated}). A relational database enforces this with column types, uniqueness constraints (e.g., unique email) and simple integrity checks, without the flexible/variable schema that a document store would offer but that this service does not need.
+
+\textbf{Data model.}\\
+Figure~\ref{fig:er-user} shows the schema. \texttt{Customer} is the core entity; \texttt{AccountEvent} keeps an append-only history of status changes (activation, profile update, deactivation) so that administrative actions (RF-10) are auditable.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    entity/.style={draw, rectangle split, rectangle split parts=2, rectangle split part align={center,left},
+                   rounded corners=2pt, fill=blue!6, text width=4.6cm},
+    rel/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[entity] (customer) {
+  \textbf{Customer}
+  \nodepart{two}
+  PK \texttt{customer\_id}\\
+  \texttt{identity\_subject\_ref}\\
+  \texttt{full\_name}\\
+  \texttt{email} (unique)\\
+  \texttt{account\_status}\\
+  \texttt{created\_at}
+};
+\node[entity, right=3.2cm of customer] (event) {
+  \textbf{AccountEvent}
+  \nodepart{two}
+  PK \texttt{event\_id}\\
+  FK \texttt{customer\_id}\\
+  \texttt{event\_type}\\
+  \texttt{previous\_value}\\
+  \texttt{new\_value}\\
+  \texttt{occurred\_at}
+};
+\draw[rel] (customer) -- node[above, font=\scriptsize]{1 \; : \; N} (event);
+\end{tikzpicture}
+\caption{\centering Entity-relationship diagram --- User Management.}
+\label{fig:er-user}
+\end{figure}
+
+\textbf{Consistency requirement: Strong.}\\
+Profile and account-status data must be immediately consistent: an administrator who deactivates an account (RF-10) needs that change to be visible on the very next read, and \texttt{email} uniqueness must be enforced at write time. Strong (ACID) consistency inside the service's own database satisfies this; no distributed consistency is required because no other service writes to this data.
+
+\textbf{Transaction boundaries.}\\
+Creating, updating or deactivating a customer is a single ACID transaction scoped to the \texttt{Customer} and \texttt{AccountEvent} tables (the status change and its audit row are written together, or not at all). User Management never opens a transaction against another service's database; interactions with the Identity Provider (authentication) and the Event Broker (publishing \texttt{customer.events}) happen \emph{after} the local transaction commits, through its own API/event contract, following ADR-02.
+
+\subsection{Membership Management}
+
+\textbf{Storage type: Relational (RDBMS).}\\
+A membership is fundamentally a state machine (e.g., \texttt{pending} $\rightarrow$ \texttt{active} $\rightarrow$ \texttt{cancelled}/\texttt{expired}) tied to a plan and a validity period, and Playback Service depends synchronously on this state to authorize streaming (RF-07, Table~\ref{tab:sync-communication}). A relational database lets the service enforce valid status transitions and plan references with constraints, and answer state-filtered queries (\texttt{GET /memberships?state=:state}) efficiently with indexes --- both of which are harder to guarantee with a schema-less store.
+
+\textbf{Data model.}\\
+\texttt{MembershipPlan} is a small reference table; \texttt{Membership} holds the current state per customer; \texttt{MembershipHistory} keeps every transition for auditability and for the ``reason'' captured on cancellation (CU~1.4).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    entity/.style={draw, rectangle split, rectangle split parts=2, rectangle split part align={center,left},
+                   rounded corners=2pt, fill=blue!6, text width=4.6cm},
+    rel/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[entity] (plan) {
+  \textbf{MembershipPlan}
+  \nodepart{two}
+  PK \texttt{plan\_id}\\
+  \texttt{name}\\
+  \texttt{price}\\
+  \texttt{duration\_days}
+};
+\node[entity, below=1.4cm of plan] (membership) {
+  \textbf{Membership}
+  \nodepart{two}
+  PK \texttt{membership\_id}\\
+  \texttt{customer\_id} (ref.)\\
+  FK \texttt{plan\_id}\\
+  \texttt{status}\\
+  \texttt{start\_date}\\
+  \texttt{end\_date}
+};
+\node[entity, right=3.2cm of membership] (history) {
+  \textbf{MembershipHistory}
+  \nodepart{two}
+  PK \texttt{history\_id}\\
+  FK \texttt{membership\_id}\\
+  \texttt{previous\_status}\\
+  \texttt{new\_status}\\
+  \texttt{reason}\\
+  \texttt{changed\_at}
+};
+\draw[rel] (plan) -- node[left, font=\scriptsize]{1 \; : \; N} (membership);
+\draw[rel] (membership) -- node[above, font=\scriptsize]{1 \; : \; N} (history);
+\end{tikzpicture}
+\caption{\centering Entity-relationship diagram --- Membership Management.}
+\label{fig:er-membership}
+\end{figure}
+
+\textbf{Consistency requirement: Strong.}\\
+Membership state gates access to paid content (RF-07); a stale \texttt{active} read after a real cancellation (or vice versa) would let a cancelled customer stream, or block a paying one. The service therefore keeps strong, read-after-write consistency for \texttt{Membership.status} within its own database. Note that \texttt{customer\_id} is kept as a loose reference (not a cross-database foreign key, per Section~3.1.3), so consistency with User Management's data is eventual and resolved through the API, not through the database.
+
+\textbf{Transaction boundaries.}\\
+A state change (activation after payment, renewal, or cancellation) updates \texttt{Membership} and inserts the corresponding \texttt{MembershipHistory} row in one ACID transaction. Activation triggered by a successful payment is a cross-service interaction: Payment Service calls Membership Management synchronously (Table~\ref{tab:sync-communication}) \emph{after} its own payment transaction has committed. This is two local ACID transactions chained by a synchronous call, not a single distributed transaction --- if the second call fails, the payment is already recorded as approved and the membership update must be retried/reconciled, which is the open point already flagged as a consequence of ADR-02.
+
+\subsection{Payment Service}
+
+\textbf{Storage type: Relational (RDBMS).}\\
+Payment records are financial and must never be lost, duplicated, or left in an ambiguous state; records are also never physically deleted, only transitioned to a final status (Section~3.1.1). A relational database with ACID transactions is the standard choice for this kind of ledger-like data, and it supports the listing/filtering endpoints (\texttt{GET /payments}, \texttt{GET /payments/:id}) with simple indexed queries.
+
+\textbf{Data model.}\\
+A single \texttt{Transaction} table is enough at this level of detail; it keeps a loose reference to the customer and to the membership it pays for, plus the gateway's own reference for reconciliation.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    entity/.style={draw, rectangle split, rectangle split parts=2, rectangle split part align={center,left},
+                   rounded corners=2pt, fill=blue!6, text width=5.2cm}
+]
+\node[entity] (txn) {
+  \textbf{Transaction}
+  \nodepart{two}
+  PK \texttt{payment\_id}\\
+  \texttt{customer\_id} (ref.)\\
+  \texttt{membership\_id} (ref.)\\
+  \texttt{amount}\\
+  \texttt{currency}\\
+  \texttt{status}\\
+  \texttt{gateway\_reference}\\
+  \texttt{created\_at} / \texttt{updated\_at}
+};
+\end{tikzpicture}
+\caption{\centering Entity-relationship diagram --- Payment Service.}
+\label{fig:er-payment}
+\end{figure}
+
+\textbf{Consistency requirement: Strong.}\\
+\texttt{Transaction.status} must be strongly consistent: once a payment is marked \texttt{approved} or \texttt{rejected}, every subsequent read (by the customer, by Membership Management, or by an auditor) must see that same value. Eventual consistency is not acceptable for money.
+
+\textbf{Transaction boundaries.}\\
+Each payment attempt is handled as a single ACID transaction local to Payment Service: a row is inserted as \texttt{pending}, and updated to its final status once the external Payment Gateway responds (Table~\ref{tab:sync-communication}). As with Membership Management, the call to the external gateway and the subsequent call to Membership Management happen outside that local transaction --- Payment Service does not hold a database transaction open across a network call. No distributed (two-phase-commit) transaction spans Payment Service, the gateway and Membership Management; consistency across the three is achieved through synchronous calls plus retries, which is why the payment-completion callback/retry workflow is left as an explicit open item in the Service Catalog (Section~3.1.5) and a candidate for a Saga-pattern ADR.
+
+\subsection{Reports Service}
+
+\textbf{Storage type: Relational (RDBMS).}\\
+Reports Service stores analyst-prepared reports built from structured metrics (customer growth, watch time, completion rate, popularity by genre --- Section~3.1.1) that analysts filter and query by time range and metric type (CU~1.9). A relational schema supports these filtered, aggregated queries directly with SQL, which fits this access pattern better than a document store built for single-record lookups.
+
+\textbf{Data model.}\\
+\texttt{Report} stores one generated report; \texttt{ReportMetric} stores its individual metric values, so a report can hold several metrics without a variable-width table.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    entity/.style={draw, rectangle split, rectangle split parts=2, rectangle split part align={center,left},
+                   rounded corners=2pt, fill=blue!6, text width=4.6cm},
+    rel/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[entity] (report) {
+  \textbf{Report}
+  \nodepart{two}
+  PK \texttt{report\_id}\\
+  \texttt{report\_type}\\
+  \texttt{requested\_by}\\
+  \texttt{time\_range}\\
+  \texttt{status}\\
+  \texttt{generated\_at}
+};
+\node[entity, right=3.2cm of report] (metric) {
+  \textbf{ReportMetric}
+  \nodepart{two}
+  PK \texttt{metric\_id}\\
+  FK \texttt{report\_id}\\
+  \texttt{metric\_name}\\
+  \texttt{value}
+};
+\draw[rel] (report) -- node[above, font=\scriptsize]{1 \; : \; N} (metric);
+\end{tikzpicture}
+\caption{\centering Entity-relationship diagram --- Reports Service.}
+\label{fig:er-reports}
+\end{figure}
+
+\textbf{Consistency requirement: Eventual.}\\
+A report is a derived, point-in-time snapshot assembled from data requested through the asynchronous \texttt{reports.data-requests} queue (Table~\ref{tab:async-communication}), not a live view of other services' data. A short delay between the underlying activity and the report that summarizes it is acceptable, so eventual consistency is sufficient; there is no requirement for an analyst's report to reflect events that happened seconds earlier.
+
+\textbf{Transaction boundaries.}\\
+Generating a report is a single local ACID transaction: the \texttt{Report} row and its \texttt{ReportMetric} rows are written together once the requested data has arrived through the queue. Reports Service never transacts directly against Content Management's database; it only consumes the data it asynchronously requested (Section~3.1.4), which keeps report generation fully decoupled from the services it reports on.
+
+\subsection{Summary and anti-patterns avoided}
+
+\noindent Table~\ref{tab:data-arch-summary} summarizes the four relational databases. Each one is private to its owning service (no shared schema, no cross-service foreign keys --- only loosely-coupled id references, as already established in Section~3.1.3), which avoids the classic \emph{shared database} anti-pattern: a schema change in Payment Service, for example, can never break Membership Management, because the only contract between them is the REST API in Table~\ref{tab:sync-communication}.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{3cm}|p{2cm}|p{6cm}|p{2.2cm}|}
+\caption{Relational databases summary}
+\label{tab:data-arch-summary} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Storage}} &
+\textcolor{white}{\textbf{Why relational}} &
+\textcolor{white}{\textbf{Consistency}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Storage}} &
+\textcolor{white}{\textbf{Why relational}} &
+\textcolor{white}{\textbf{Consistency}} \\ \hline
+\endhead
+User Management & RDBMS & Fixed schema, uniqueness constraints, auditable status changes & Strong \\ \hline
+Membership Management & RDBMS & State machine with referential integrity; gates playback access & Strong \\ \hline
+Payment Service & RDBMS & Ledger-like financial records requiring ACID guarantees & Strong \\ \hline
+Reports Service & RDBMS & Structured, filterable/aggregatable analytical records & Eventual \\ \hline
+\end{longtable}
+\normalsize
 
 \section{Communication Architecture}
 \subsection{Synchronous interactions}
