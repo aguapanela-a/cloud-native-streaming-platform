@@ -296,7 +296,7 @@ Payment Gateway & Provider-dependent & Payment volume, provider rate limits, and
 
 \section{Data Architecture}
 
-\noindent This section defines the data architecture for the four services in the platform that were assigned a relational database: \textbf{User Management}, \textbf{Membership Management}, \textbf{Payment Service} and \textbf{Reports Service}. These are the services that, in the architecture diagram (Figure~\ref{fig:software-architecture}) and the Data Owned subsection (3.1.3), manage structured, well-defined records with explicit fields, predictable relationships between them, and a need for referential and transactional integrity --- which is why a relational model was selected for each one, instead of the document/key-value stores used elsewhere in the platform (Content Management, User Behavior).
+\noindent This section defines the data architecture for the services of the platform that own persistent data. Five of them use a relational database: \textbf{User Management}, \textbf{Membership Management}, \textbf{Payment Service}, \textbf{Reports Service} and the metadata of \textbf{Content Management}. Content Management also uses \textbf{object storage} for video and image files, and \textbf{User Behavior} uses a \textbf{key-value NoSQL} store. In the architecture diagram (Figure~\ref{fig:software-architecture}) and the Data Owned subsection (3.1.3), the relational services manage structured, well-defined records with explicit fields, predictable relationships between them, and a need for referential and transactional integrity --- which is why a relational model was selected for each one. Large binary files and heterogeneous behavior events do not fit that model, so they use object storage (Section~4.6) and a key-value store (Section~4.7) respectively.
 
 \noindent For every service, we justify the storage choice, sketch its schema, state its consistency requirement, and define its transaction boundaries, following the ``one owning service per data item'' rule already established in Section~3.1.3: no two services share a database, and a service never writes directly into another service's tables.
 
@@ -489,33 +489,276 @@ A report is a derived, point-in-time snapshot assembled from data requested thro
 \textbf{Transaction boundaries.}\\
 Generating a report is a single local ACID transaction: the \texttt{Report} row and its \texttt{ReportMetric} rows are written together once the requested data has arrived through the queue. Reports Service never transacts directly against Content Management's database; it only consumes the data it asynchronously requested (Section~3.1.4), which keeps report generation fully decoupled from the services it reports on.
 
-\subsection{Summary and anti-patterns avoided}
+\subsection{Content Management (Metadata)}
 
-\noindent Table~\ref{tab:data-arch-summary} summarizes the four relational databases. Each one is private to its owning service (no shared schema, no cross-service foreign keys --- only loosely-coupled id references, as already established in Section~3.1.3), which avoids the classic \emph{shared database} anti-pattern: a schema change in Payment Service, for example, can never break Membership Management, because the only contract between them is the REST API in Table~\ref{tab:sync-communication}.
+\textbf{Storage type: Relational (RDBMS).}\\
+Content metadata (title, synopsis, genre, duration, status) has a fixed shape, a many-to-many relationship (content--genre) and a simple hierarchy (a series groups its episodes).
+Catalog queries filter by keyword, genre, type and status (RNF-09/RNF-10, RF-12), which SQL indexes answer directly. The catalog is small (at least 8,500 titles, RNF-18), so this database is not a scaling bottleneck: the heavy data lives in object storage (Section~4.6) and in the behavior history (Section~4.7).
+View counters are not stored here; they are derived from behavior events and reported through Reports Service.
+
+\textbf{Data model.}\\
+Figure~\ref{fig:er-content} shows the schema. Every playable unit (movie or episode) is a \texttt{Content} row, so \texttt{GET /contents/:contentId} and \texttt{/internal/contents/:contentId/playback-manifest} work the same way for both. A self-reference (\texttt{parent\_id}) links an episode to its series. \texttt{MediaAsset} is the bridge to object storage: the database keeps only a \emph{reference} (bucket and object key) to each file, never the file itself, and the poster and thumbnail of each video are also \texttt{MediaAsset} rows.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    entity/.style={draw, rectangle split, rectangle split parts=2, rectangle split part align={center,left},
+                   rounded corners=2pt, fill=blue!6, text width=4.2cm},
+    rel/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[entity] (content) {
+  \textbf{Content}
+  \nodepart{two}
+  PK \texttt{content\_id}\\
+  FK \texttt{parent\_id} (self, nullable)\\
+  \texttt{content\_type}\\
+  \texttt{title}\\
+  \texttt{synopsis}\\
+  \texttt{release\_year}\\
+  \texttt{duration\_minutes}\\
+  \texttt{age\_rating}\\
+  \texttt{language}\\
+  \texttt{season\_number}\\
+  \texttt{episode\_number}\\
+  \texttt{status}\\
+  \texttt{created\_at} / \texttt{updated\_at}\\
+  \texttt{deleted\_at}
+};
+\node[entity, anchor=north west] (cg) at ([xshift=3.4cm]content.north east) {
+  \textbf{ContentGenre}
+  \nodepart{two}
+  FK \texttt{content\_id}\\
+  FK \texttt{genre\_id}
+};
+\node[entity, right=3.2cm of cg] (genre) {
+  \textbf{Genre}
+  \nodepart{two}
+  PK \texttt{genre\_id}\\
+  \texttt{name} (unique)
+};
+\node[entity, below=0.9cm of cg] (credit) {
+  \textbf{ContentCredit}
+  \nodepart{two}
+  PK \texttt{credit\_id}\\
+  FK \texttt{content\_id}\\
+  \texttt{person\_name}\\
+  \texttt{credit\_type}
+};
+\node[entity, below=0.9cm of credit] (asset) {
+  \textbf{MediaAsset}
+  \nodepart{two}
+  PK \texttt{asset\_id}\\
+  FK \texttt{content\_id}\\
+  \texttt{asset\_type}\\
+  \texttt{bucket}\\
+  \texttt{object\_key}\\
+  \texttt{mime\_type}\\
+  \texttt{size\_bytes}\\
+  \texttt{checksum}\\
+  \texttt{status}
+};
+\draw[rel] (content.east) -- ++(1.2,0) |- (cg.west);
+\draw[rel] (content.east) -- ++(1.2,0) |- (credit.west);
+\draw[rel] (content.east) -- ++(1.2,0) |- (asset.west);
+\draw[rel] (genre) -- (cg);
+\node[font=\scriptsize, fill=white, inner sep=1pt] at ([xshift=2.2cm,yshift=0.35cm]content.east |- cg.west) {1 \; : \; N};
+\node[font=\scriptsize, fill=white, inner sep=1pt] at ([xshift=2.2cm,yshift=0.35cm]content.east |- credit.west) {1 \; : \; N};
+\node[font=\scriptsize, fill=white, inner sep=1pt] at ([xshift=2.2cm,yshift=0.35cm]content.east |- asset.west) {1 \; : \; N};
+\node[font=\scriptsize, above] at ($(cg.east)!0.5!(genre.west)$) {1 \; : \; N};
+% self-reference: series -> episodes
+\draw[rel] ([yshift=0.5cm]content.west) -- ++(-1.1,0) -- ++(0,1.1) -- ++(1.1,0);
+\node[font=\scriptsize, anchor=east, align=right] at ([xshift=-1.2cm,yshift=1.05cm]content.west) {1 \; : \; N\\(series $\to$ episodes)};
+\end{tikzpicture}}
+\caption{\centering Entity-relationship diagram --- Content Management (metadata).}
+\label{fig:er-content}
+\end{figure}
+
+Allowed values: 
+\texttt{content\_type} $\in$ \{\texttt{MOVIE}, \texttt{SERIES}, \texttt{EPISODE}\};
+\texttt{status} $\in$ \{\texttt{DRAFT}, \texttt{PROCESSING}, \texttt{PUBLISHED}, \texttt{INACTIVE}\};
+\texttt{asset\_type} $\in$ \{\texttt{VIDEO\_SOURCE}, \texttt{POSTER}, \texttt{THUMBNAIL}\};
+\texttt{MediaAsset.status} $\in$ \{\texttt{UPLOADING}, \texttt{AVAILABLE}, \texttt{FAILED}\}.
+Indexes: full-text on \texttt{title}; on \texttt{status}, \texttt{content\_type} and \texttt{parent\_id};
+and composite on \texttt{ContentGenre (genre\_id, content\_id)}.
+
+\textbf{Logical deletion.}\\
+\texttt{DELETE /contents/:contentId} sets \texttt{status = INACTIVE} and fills \texttt{deleted\_at}.
+No row or object is physically removed, so metadata is never lost (Section~3.1.1).
+
+\textbf{Consistency requirement: Strong.}\\
+An operational user who edits or deactivates a title must see the change on the next read, and Catalog and Playback must not serve content that was already deactivated.
+Strong (ACID) consistency inside the service's own database satisfies this.
+If catalog load requires it, read replicas may serve browsing queries, accepting a minimal replica lag for browsing only.
+
+\textbf{Transaction boundaries.}\\
+Creating or updating a title is a single ACID transaction over \texttt{Content}, \texttt{ContentGenre}, \texttt{ContentCredit} and \texttt{MediaAsset}.
+The file upload to object storage happens \emph{outside} any database transaction, because no transaction can span a relational database and an object store.
+The workflow is: (1) create the \texttt{Content} row as \texttt{DRAFT} and its \texttt{MediaAsset} as \texttt{UPLOADING};
+(2) upload the file to object storage; (3) once the object is confirmed, mark the asset \texttt{AVAILABLE} and the content \texttt{PUBLISHED}.
+If the upload fails the asset stays \texttt{FAILED}, and a periodic cleanup job removes orphan objects.
+The \texttt{content.events} event is published only after the local transaction commits, following ADR-02.
+
+\subsection{Content Management (Object Storage)}
+
+\textbf{Storage type: Object storage} (e.g., Amazon S3 or an S3-compatible service), as decided in ADR-04.
+
+\textbf{How it works.}\\
+An object store is a flat namespace of \emph{buckets} that contain \emph{objects}.
+Each object is identified by a unique \emph{key}, holds the binary payload and carries user-defined metadata.
+Folders do not exist: \texttt{contents/123/...} is only a key prefix.
+Objects are immutable (a change creates a new object or version), are accessed through an HTTP API, and the service scales to very large volumes with high durability.
+This fits large videos and images (RNF-17, RNF-19) better than a database, a file system or block storage (ADR-04).
+
+\textbf{Structure.}\\
+Figure~\ref{fig:object-storage} shows the buckets and key patterns.
+The key starts with \texttt{contentId} to group all the objects of a title, and includes \texttt{assetId} so that a replaced video creates a new object instead of overwriting the previous one.
+Each object carries custom metadata (\texttt{content-id}, \texttt{asset-type}, \texttt{checksum}).
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    bucket/.style={draw, rounded corners=2pt, fill=blue!6, align=center, minimum width=3.8cm, minimum height=1.1cm},
+    key/.style={draw, align=left, font=\ttfamily\footnotesize, minimum height=0.8cm, fill=white},
+    rel/.style={-{Stealth[length=2.2mm]}, thick}
+]
+\node[bucket] (b1) {\textbf{media-source}\\{\scriptsize private}};
+\node[key, right=1.6cm of b1] (k1) {contents/\{contentId\}/video/\{assetId\}/original.\{ext\}};
+\node[bucket, below=1.8cm of b1] (b2) {\textbf{media-images}\\{\scriptsize private, signed URL / CDN}};
+\node[key, right=1.6cm of b2, yshift=0.65cm] (k2) {contents/\{contentId\}/poster/\{assetId\}.jpg};
+\node[key, below=0.4cm of k2.south west, anchor=north west] (k3) {contents/\{contentId\}/thumbnail/\{assetId\}.jpg};
+\draw[rel] (b1) -- (k1);
+\draw[rel] (b2.east) -- ++(0.7,0) |- (k2.west);
+\draw[rel] (b2.east) -- ++(0.7,0) |- (k3.west);
+\end{tikzpicture}}
+\caption{\centering Object storage structure --- Content Management.}
+\label{fig:object-storage}
+\end{figure}
+
+\begin{itemize}[nosep]
+  \item \textbf{Access:} buckets are private. Only Content Management has write access and only Streaming has read access. Uploads by the operational user use pre-signed multipart URLs, so large files never pass through the service.
+  \item \textbf{Lifecycle:} versioning is enabled and a lifecycle policy moves infrequently used originals to a cheaper storage class. Objects are not deleted when content is logically deleted.
+  \item \textbf{Scope:} this store holds only original videos and images. Transcoding and segmentation are done by the external Streaming service (Figure~\ref{fig:software-architecture}).
+\end{itemize}
+
+\textbf{Consistency requirement: Strong per object.}\\
+A newly uploaded object is immediately readable. Consistency between a \texttt{MediaAsset} row and its object is \emph{eventual} and managed by the upload workflow described in Section~4.5 (status field plus orphan cleanup).
+
+\textbf{Transaction boundaries.}\\
+Each object write is atomic by itself (the object exists completely or not at all). There are no transactions across the bucket and the metadata database, which is why \texttt{MediaAsset.status} exists.
+
+\subsection{User Behavior}
+
+\textbf{Storage type: NoSQL key-value}, as decided in ADR-03 (individual JSON events instead of large documents).\\
+Events arrive from Playback, User Management, Content Management and Catalog through the Event Broker (Table~\ref{tab:async-communication}), with different payloads and no fixed structure.
+The workload is write-heavy (90\% write / 10\% read in the proposed workload model) and reads are almost always ``by customer''.
+
+\textbf{How there can be a schema without structure.}\\
+The \emph{payload} is free-form, but the \textbf{key design and a minimal envelope are fixed}. Every item has the same envelope and a variable \texttt{payload} (Table~\ref{tab:behavior-envelope}).
+Consumers validate only the envelope and tolerate unknown payload fields, so new event types do not require migrations.
 
 \small
 \renewcommand{\arraystretch}{1.2}
-\begin{longtable}{|p{3cm}|p{2cm}|p{6cm}|p{2.2cm}|}
-\caption{Relational databases summary}
+\begin{longtable}{|p{3.4cm}|p{2.3cm}|p{7cm}|}
+\caption{User Behavior --- item envelope (fixed) and payload (variable)}
+\label{tab:behavior-envelope} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Attribute}} &
+\textcolor{white}{\textbf{Type}} &
+\textcolor{white}{\textbf{Description}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Attribute}} &
+\textcolor{white}{\textbf{Type}} &
+\textcolor{white}{\textbf{Description}} \\ \hline
+\endhead
+\texttt{PK} & String & \texttt{CUSTOMER\#\{customerId\}} \\ \hline
+\texttt{SK} & String & \texttt{EVT\#\{occurredAt\}\#\{eventId\}} (ISO-8601 time, so events sort chronologically) \\ \hline
+\texttt{eventId} & String & Unique event ID, used for idempotent writes \\ \hline
+\texttt{eventType} & String & e.g., \texttt{playback.start}, \texttt{playback.pause}, \texttt{customer.profile\_updated}, \texttt{catalog.search} \\ \hline
+\texttt{sourceService} & String & Producer of the event \\ \hline
+\texttt{schemaVersion} & Number & Version of the payload structure \\ \hline
+\texttt{occurredAt}, \texttt{receivedAt} & Timestamp & Event time and ingestion time \\ \hline
+\texttt{contentId} & String & Optional; only when the event refers to content \\ \hline
+\texttt{payload} & JSON map & Free structure that depends on \texttt{eventType} \\ \hline
+\texttt{ttl} & Number & Retention expiry (period to be defined) \\ \hline
+\end{longtable}
+\normalsize
+
+\textbf{Access patterns and keys.}\\
+Table~\ref{tab:behavior-access} lists the queries the service must answer and the keys that serve them.
+Cross-customer analytics are not served here: they go through Reports Service and the Recommendation Engine, which consume the events themselves. This is the trade-off already stated in ADR-03.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\footnotesize
+\begin{longtable}{|>{\raggedright\arraybackslash}p{3.3cm}|>{\raggedright\arraybackslash}p{1.7cm}|>{\raggedright\arraybackslash}p{3.3cm}|>{\raggedright\arraybackslash}p{4.5cm}|}
+\caption{User Behavior --- access patterns and keys}
+\label{tab:behavior-access} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Access pattern}} &
+\textcolor{white}{\textbf{Index}} &
+\textcolor{white}{\textbf{Partition key}} &
+\textcolor{white}{\textbf{Sort key}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Access pattern}} &
+\textcolor{white}{\textbf{Index}} &
+\textcolor{white}{\textbf{Partition key}} &
+\textcolor{white}{\textbf{Sort key}} \\ \hline
+\endhead
+Customer history by date range (\texttt{GET /customers/:id/behavior}) & Table & \texttt{CUSTOMER\#\{id\}} & \texttt{EVT\#from} to \texttt{EVT\#to} \\ \hline
+Customer history by event type & GSI1 & \texttt{CUSTOMER\#\{id\}} & \texttt{TYPE\#\{eventType\}\#\{occurredAt\}} \\ \hline
+Events about a content item & GSI2 (sparse) & \texttt{CONTENT\#\{contentId\}} & \texttt{\{occurredAt\}\#\{eventId\}} \\ \hline
+\end{longtable}
+\normalsize
+
+\textbf{Consistency requirement: Eventual.}\\
+Events reach the store asynchronously with at-least-once delivery (Table~\ref{tab:async-communication}), so there is a small delay between a customer action and its appearance in the history, which is acceptable for recommendations.
+Order is determined by \texttt{occurredAt}, not by arrival time.
+
+\textbf{Transaction boundaries.}\\
+Each event is a single-item atomic write; there are no multi-item or cross-service transactions.
+Because delivery is at-least-once, the write is \emph{idempotent}: the key includes \texttt{eventId}, so a conditional put (insert only if the key does not exist) ignores duplicates.
+The consumer acknowledges the broker message only after a successful write. Retention is by TTL, and older events may be archived to object storage as a training dataset (retention period to be defined).
+
+\subsection{Summary and anti-patterns avoided}
+
+\noindent Table~\ref{tab:data-arch-summary} summarizes the data stores: five relational databases, one object store and one key-value store. Each one is private to its owning service (no shared schema, no cross-service foreign keys --- only loosely-coupled id references, as already established in Section~3.1.3), which avoids the classic \emph{shared database} anti-pattern: a schema change in Payment Service, for example, can never break Membership Management, because the only contract between them is the REST API in Table~\ref{tab:sync-communication}.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{3.2cm}|p{2.2cm}|p{5.2cm}|p{2.6cm}|}
+\caption{Data stores summary}
 \label{tab:data-arch-summary} \\
 \hline
 \rowcolor[HTML]{1F2937}
 \textcolor{white}{\textbf{Service}} &
 \textcolor{white}{\textbf{Storage}} &
-\textcolor{white}{\textbf{Why relational}} &
+\textcolor{white}{\textbf{Why this store}} &
 \textcolor{white}{\textbf{Consistency}} \\ \hline
 \endfirsthead
 \hline
 \rowcolor[HTML]{1F2937}
 \textcolor{white}{\textbf{Service}} &
 \textcolor{white}{\textbf{Storage}} &
-\textcolor{white}{\textbf{Why relational}} &
+\textcolor{white}{\textbf{Why this store}} &
 \textcolor{white}{\textbf{Consistency}} \\ \hline
 \endhead
 User Management & RDBMS & Fixed schema, uniqueness constraints, auditable status changes & Strong \\ \hline
 Membership Management & RDBMS & State machine with referential integrity; gates playback access & Strong \\ \hline
 Payment Service & RDBMS & Ledger-like financial records requiring ACID guarantees & Strong \\ \hline
 Reports Service & RDBMS & Structured, filterable/aggregatable analytical records & Eventual \\ \hline
+Content Management (metadata) & RDBMS & Hierarchy (series/episodes), many-to-many genres, filtered catalog queries & Strong \\ \hline
+Content Management (media) & Object storage & Large immutable files (video, poster, thumbnail) & Strong per object; eventual vs. metadata \\ \hline
+User Behavior & Key-value NoSQL & Variable payloads, high write volume, access by customer & Eventual \\ \hline
 \end{longtable}
 \normalsize
 
