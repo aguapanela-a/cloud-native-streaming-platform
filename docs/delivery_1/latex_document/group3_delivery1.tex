@@ -68,7 +68,7 @@ Watch history, searches and streaming-usage events feed the Recommendation Engin
 Environment &
 Payment provider, content providers, ISPs, advertisers, and the customers and internal staff that use the platform. \\
 Constraints &
-Workload defined in Section~4 (e.g., 22\,M average and 65\,M peak concurrent users, 99.99\% monthly availability, p95 response-time targets) and the initial deployment in Colombia with a design that allows expansion to more than 190 countries. \\
+Workload defined in Section~4 (e.g., 3.9\,M average and 11.7\,M peak concurrent streams, 99.99\% monthly availability, p95 response-time targets) and an initial deployment in three regions (Brazil, Colombia and Chile), with a design that allows expansion to more than 190 countries. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -856,7 +856,9 @@ It is important to emphasize that the functional prototype developed for this pr
 
 If the prototype remains stable under the simulated workload and demonstrates the expected behavior in terms of concurrency, request processing, availability, data management, and scalability, the architecture can subsequently be scaled horizontally by increasing the computational and infrastructure resources provided by the cloud platform. 
 
-The objective is not to claim that the prototype can directly sustain Netflix-scale traffic with academic-level infrastructure, but to demonstrate that the system can maintain stability under representative workloads and that its architecture provides a practical foundation for increasing capacity through horizontal scaling as additional cloud resources become available. 
+The objective is not to claim that the prototype can directly sustain Netflix-scale traffic with academic-level infrastructure, but to demonstrate that the system can maintain stability under representative workloads and that its architecture provides a practical foundation for increasing capacity through horizontal scaling as additional cloud resources become available.
+
+Global Netflix figures are scaled to the Latin American market, which represents 18.0\% of Netflix's audience \cite{businessofapps2026}. The resulting load is distributed across three regional deployments (Brazil, Colombia and Chile) in proportion to their population ($\approx$74\% / 19\% / 7\%). Netflix's global figures are kept only as a reference (Table~\ref{tab:workload_model}).
 
 
 % ============================================================
@@ -886,7 +888,7 @@ The objective is not to claim that the prototype can directly sustain Netflix-sc
 \textcolor{white}{\textbf{RF associated}} \\ \hline
 
 RNF-01 &
-The system shall support at least 325{,}000{,}000 customer memberships while maintaining normal operation and the defined performance targets. This value corresponds to the reported number of paid memberships reached during 2025.
+The system shall support at least 58{,}500{,}000 customer memberships (325~M $\times$ 0.18, Latin American share) while maintaining normal operation and the defined performance targets. This value corresponds to the reported number of paid memberships reached during 2025.
 \textit{Reference:} \href{https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm}{Source}
 &
 RF-01, RF-03 \\ \hline
@@ -897,16 +899,18 @@ Assuming the 96 billion hours viewed in the second half of 2025 were uniformly d
 \(\displaystyle
 \frac{96{,}000{,}000{,}000\text{ h}}
 {184\times24\text{ h}}
-\approx 21.74\text{ million concurrent users}
+\approx 21.74\text{ million concurrent streams}
 \)
 
-Therefore, the system shall support at least 22 million concurrent users under normal conditions.
+Therefore, the system shall support at least 3.91 million concurrent streams (21.74~M $\times$ 0.18).
+
+This value represents average concurrent streams, since it is derived from hours viewed.
 \textit{Reference:} \href{https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2025}{Source}
 &
 RF-03, RF-07, RF-08, RF-12 \\ \hline
 
 RNF-03 &
-The system shall support at least 65 million concurrent users during peak activity. This value is an estimate based on the highest publicly reported concurrent-stream peak and shall not be interpreted as an officially stated maximum system capacity.
+The system shall support at least 11.7 million concurrent streams (65~M $\times$ 0.18). The 65~M reference corresponds to Netflix's highest publicly reported concurrent-stream peak and shall not be interpreted as an officially stated maximum system capacity.
 \textit{Reference:} \href{https://about.netflix.com/en/news/jake-paul-vs-mike-tyson-over-108-million-live-global-viewers}{Source}
 &
 RF-03, RF-07, RF-08, RF-12 \\ \hline
@@ -943,7 +947,7 @@ RF-03, RF-07, RF-08, RF-12 \\ \hline
 \textcolor{white}{\textbf{RF associated}} \\ \hline
 
 RNF-04 &
-The system shall support approximately 677{,}000{,}000 application requests per hour during normal operating conditions. This is an estimate based on a historical public figure of more than 2 billion incoming API calls per day for more than 40 million members, corresponding to more than 50 API calls per member per day. Applying this ratio to 325 million memberships gives approximately 16.25 billion calls per day, or approximately 677 million calls per hour.
+The system shall support approximately 677{,}000{,}000 application requests per hour during normal operating conditions. This is an estimate based on a historical public figure of more than 2 billion incoming API calls per day for more than 40 million members, corresponding to more than 50 API calls per member per day. Applying this ratio to 325 million memberships gives approximately 677 million calls per hour globally; applying the Latin American share (18\%) gives approximately 122 million requests per hour ($\approx$ 33{,}850 requests/s).
 \textit{Reference:} \href{https://speakerdeck.com/benjchristensen/evolution-of-the-netflix-api-qcon-sf-2013}{Source}
 &
 RF-03, RF-06, RF-08, RF-09, RF-10, RF-12 \\ \hline
@@ -980,15 +984,15 @@ RF-03, RF-06, RF-08, RF-09, RF-10, RF-12 \\ \hline
 \textcolor{white}{\textbf{RF associated}} \\ \hline
 
 RNF-05 &
-The system shall support approximately 2.02 billion application requests per hour during peak periods. This is an estimate obtained by scaling the normal request rate according to the ratio between peak and normal concurrent users:
+The system shall support approximately 364 million application requests per hour during peak periods for the Latin American deployment. This is an estimate obtained by scaling the normal request rate according to the ratio between peak and normal concurrent streams:
 
 \(\displaystyle
 677.08\text{ M requests/h}
 \times
-\frac{65\text{ M concurrent users}}
-{21.74\text{ M concurrent users}}
+\frac{65\text{ M concurrent streams}}
+{21.74\text{ M concurrent streams}}
 \approx
-2.02\text{ B requests/h}
+2.02\text{ B requests/h globally} \times 0.18 \approx 364\text{ million requests/h} (\approx 101{,}000\text{ requests/s})
 \)
 
 This calculation assumes that application request volume scales approximately with concurrent activity.
@@ -1103,7 +1107,7 @@ At least 95\% of successful video playback requests shall display the first vide
 RF-07 \\ \hline
 
 RNF-14 &
-At least 95\% of successful video playback requests shall display the first video frame within 5{,}000~ms during peak operating conditions, excluding delays caused by the user's local network or Internet service provider. This peak target is estimated as twice the normal playback-start target.
+At least 95\% of successful video playback requests shall display the first video frame within 5{,}000~ms during peak operating conditions, excluding delays caused by the user's local network or ISP. This peak target is estimated as twice the normal response-time target.
 &
 RF-07 \\ \hline
 
@@ -1188,14 +1192,14 @@ RF-03, RF-07, RF-08, RF-09, RF-12 \\ \hline
 \textcolor{white}{\textbf{RF associated}} \\ \hline
 
 RNF-17 &
-The system shall support at least an estimated 420~TB of application-managed data at launch, including user accounts, subscriptions, content metadata, viewing history, recommendation data, search records, and analytics data. This estimate is derived from a comparable large-scale streaming platform that reports petabytes of data residing in Bigtable for online use cases and 777 million monthly active users. Taking 1~PB as a conservative lower bound:
+The system shall support at least an estimated approximately 75.6~TB of application-managed data at launch (420~TB $\times$ 0.18, Latin American share), including user accounts, subscriptions, content metadata, viewing history, recommendation data, search records, and analytics data. This estimate is derived from a comparable large-scale streaming platform that reports petabytes of data residing in Bigtable for online use cases and 777 million monthly active users. Taking 1~PB as a conservative lower bound:
 
 \(\displaystyle
 1\text{ PB}\times
 \frac{325\text{ M users}}
 {777\text{ M users}}
 \approx418\text{ TB}
-\approx420\text{ TB}
+\approx420\text{ TB (global)} \times 0.18 \approx 75.6\text{ TB (Latin America)}
 \)
 
 This is a workload estimate, not a published storage capacity.
@@ -1241,12 +1245,13 @@ RF-07, RF-09, RF-12 \\ \hline
 \textcolor{white}{\textbf{RF associated}} \\ \hline
 
 RNF-19 &
-The system shall be designed to accommodate an estimated gross data-generation rate of up to 104{,}000~TB per year through scalable storage and data-lifecycle management. The estimate is derived from an observed generation rate of approximately 2~PB per week:
+The system shall be designed to accommodate an estimated gross data-generation rate of up to approximately 18{,}700~TB per year (104~PB $\times$ 0.18, Latin American share) through scalable storage and data-lifecycle management. The estimate is derived from an observed generation rate of approximately 2~PB per week:
 
 \(\displaystyle
 2\text{ PB/week}\times52\text{ weeks/year}
-\approx104\text{ PB/year}
-=104{,}000\text{ TB/year}
+\approx104\text{ PB/year (global)}
+\times0.18\approx18.72\text{ PB/year}
+\approx18{,}700\text{ TB/year (Latin America)}
 \)
 
 This value represents gross data generated in production workflows rather than net persistent storage, since a significant portion of generated data may subsequently be deleted or become unused.
@@ -1286,7 +1291,7 @@ RF-07, RF-08, RF-09, RF-11, RF-12 \\ \hline
 \textcolor{white}{\textbf{RF associated}} \\ \hline
 
 RNF-20 &
-The system shall initially provide its customer-facing services to users located in Colombia through the public Internet.
+The system shall initially provide its customer-facing services to users located in Brazil, Colombia and Chile through three regional deployments, sized proportionally to each country's population: Brazil $\approx$74\%, Colombia $\approx$19\%, Chile $\approx$7\% of the Latin American workload.
 &
 RF-01, RF-02, RF-03, RF-07, RF-08, RF-09, RF-12 \\ \hline
 
@@ -1315,7 +1320,7 @@ The workload models for delivery\_1 consist of the following 10 parameters:
     \item \textbf{Response time target (percentile-based):} Based on the percentile, the goal is for the specified *percentile*\% of requests to have a response time lower than the value indicated here.
     \item \textbf{Estimated data volume at launch:} How much data is the system expected to store/manage upon launch (in the system's initial state when it enters operation)?
     \item \textbf{Annual data growth:} Indicates the expected annual increase in data volume.
-    \item \textbf{Number of concurrent users (average and peak):} Users interacting with the system at the same time, or within a specific activity window.
+    \item \textbf{Number of concurrent streams (average and peak):} Users interacting with the system at the same time, or within a specific activity window.
     \item \textbf{Geographic distribution of trafic:} Describes the origin of the workload traffic.
 \end{itemize}
 
@@ -1369,7 +1374,7 @@ Periodic peak workload lasting approximately
 
 Write/read ratio
 &
-90\% read / 10\% write.
+90\% write / 10\% read (viewing-history data).
 \cite{netflixviewingdata}
 \\
 \hline
@@ -1454,13 +1459,13 @@ Asia--Pacific: 18.5\%.
 
 Average request/hour
 &
-677 million requests/hour
+122 million requests/hour ($\approx$ 33{,}850 req/s)
 \\
 \hline
 
 Peak request/hour
 &
-2.02 billion requests/hour
+364 million requests/hour ($\approx$ 101{,}000 req/s)
 \\
 \hline
 
@@ -1472,7 +1477,15 @@ Peak duration
 
 Write/read ratio
 &
-90\% write / 10\% read
+\textbf{User Behavior:} 90\% write / 10\% read \cite{netflixviewingdata}.
+\newline
+\textbf{Catalog, Recommendation, Content:} $\sim$95\% read / 5\% write (est.).
+\newline
+\textbf{Membership:} $\sim$90\% read / 10\% write (est.).
+\newline
+\textbf{User Mgmt / Auth:} $\sim$80\% read / 20\% write (est.).
+\newline
+\textbf{Payment:} $\sim$50\% / 50\% (est.)
 \\
 \hline
 
@@ -1512,37 +1525,84 @@ $<5$~s [Peak]
 
 Data volume (launch)
 &
-420~TB
+75.6~TB
 \\
 \hline
 
 Data growth (annual)
 &
-104~PB/year
+$\approx$ 18.7~PB/year
 \\
 \hline
 
-Concurrent users (average)
+Concurrent streams (average)
 &
-22 million
+3.91 million
 \\
 \hline
 
 Concurrent streams (peak)
 &
-65 million
+11.7 million
 \\
 \hline
 
 Geographic scope
 &
-Colombia + 190 countries
+Brazil 74\%, Colombia 19\%, Chile 7\% (expandable to 190+ countries)
 \\
 \hline
 
 \end{tabularx}
 
 \end{table}
+
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Regional Workload Distribution}
+\label{tab:regional_workload}
+\begin{tabularx}{\textwidth}{|p{4.5cm}|X|X|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Parameter}} &
+\textcolor{white}{\textbf{Brazil (74\%)}} &
+\textcolor{white}{\textbf{Colombia (19\%)}} &
+\textcolor{white}{\textbf{Chile (7\%)}} \\
+\hline
+Memberships & 43.3~M & 11.1~M & 4.1~M \\ \hline
+Concurrent streams (avg / peak) & 2.90~M / 8.66~M & 0.74~M / 2.22~M & 0.27~M / 0.82~M \\ \hline
+Requests/s (avg / peak) & 25{,}050 / 74{,}740 & 6{,}430 / 19{,}190 & 2{,}370 / 7{,}070 \\ \hline
+Data at launch & 56~TB & 14.4~TB & 5.3~TB \\ \hline
+\end{tabularx}
+\end{table}
+
+
+The functional prototype is tested at a 1:1000 scale of Table~\ref{tab:proposed_workload}. Ratios (3$\times$ peak, regional split, read/write per service) and p95 targets are preserved; absolute volume and peak duration are reduced.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Simulation Workload (1:1000 Scale)}
+\label{tab:simulation_workload}
+\begin{tabularx}{\textwidth}{|p{4.5cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Parameter}} &
+\textcolor{white}{\textbf{Value}} \\
+\hline
+Average requests & $\approx$ 34~req/s \\ \hline
+Peak requests & $\approx$ 101~req/s \\ \hline
+Concurrent virtual users (avg / peak) & $\approx$ 3{,}900 / 11{,}700 \\ \hline
+Peak duration & 15--30~min \\ \hline
+Regional split & 3 load groups: 74\% / 19\% / 7\% \\ \hline
+Response time (p95) & Same as Table~\ref{tab:proposed_workload} \\ \hline
+\end{tabularx}
+\end{table}
+
 
 \begin{thebibliography}{99}
 
