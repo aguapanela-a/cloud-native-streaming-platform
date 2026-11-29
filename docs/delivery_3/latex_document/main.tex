@@ -165,7 +165,246 @@ Figure~\ref{fig:cloud-reports} shows the weekly report generation and on-demand 
 \FloatBarrier
 
 \section{Compute Design}
-sd
+API services run on ECS~Fargate with container images stored in Amazon ECR; low-volume or event-driven functions run on AWS~Lambda. Sizing is based on the Delivery~1 load model: 33{,}850~req/s at normal load and 101{,}000~req/s at peak (3$\times$ ratio).
+
+\subsection{Sizing Method}
+
+The number of Fargate tasks required for each service is determined by:
+
+\[
+\text{Tasks} = \left\lceil \frac{\text{Load (req/s)}}{\text{Capacity per task} \times 0.70} \right\rceil
+\]
+
+\noindent where 0.70 is the target utilization, leaving a 30\% headroom margin while auto-scaling reacts.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Load levels:} Normal = average load; Peak = 3$\times$ Normal; Min = 50\% of Normal (off-peak hours); Max = 120\% of Peak. Minimum 2~tasks per region (one per AZ) to satisfy the 99.99\% availability target.
+    \item \textbf{Per-service load share:}
+    \begin{itemize}
+        \item Catalog: 40\% (browsing 20\% + recommendations 12\% + search 8\%)
+        \item Content Management: 48\% (one metadata lookup per Catalog request 40\% + Playback 7\% + admin 1\%)
+        \item Playback: 7\%;\enspace Membership Management: 7\% (one validation per Playback start);\enspace User Management: 2\%
+    \end{itemize}
+    \item \textbf{Capacity per task} is an engineering assumption to be validated through load testing in the simulation.
+\end{itemize}
+
+\noindent\textbf{Worked example --- Catalog (400~req/s per task, effective capacity $= 400 \times 0.70 = 280$~req/s):}
+
+\[
+\text{Tasks}_{\text{normal}} = \left\lceil \frac{33{,}850 \times 0.40}{400 \times 0.70} \right\rceil
+= \left\lceil \frac{13{,}540}{280} \right\rceil = \lceil 48.4 \rceil = 49
+\qquad
+\text{Tasks}_{\text{peak}} = \left\lceil \frac{101{,}000 \times 0.40}{280} \right\rceil
+= \lceil 144.3 \rceil = 145
+\]
+
+\[
+\text{Tasks}_{\text{min}} = \left\lceil \frac{13{,}540 \times 0.5}{280} \right\rceil = \lceil 24.2 \rceil = 25
+\qquad
+\text{Tasks}_{\text{max}} = \left\lceil \frac{40{,}400 \times 1.2}{280} \right\rceil = \lceil 173.1 \rceil = 174
+\]
+
+\subsection{ECS Fargate Services}
+
+Fargate runs containers without server management: tasks pull images from ECR and are billed per allocated vCPU and memory rather than per request, which is cost-effective for services with continuous traffic. Auto Scaling adjusts the task count without replacing or patching instances. EC2 was not chosen because the 3$\times$ peak-to-normal ratio would require either over-provisioning for peak load or complex instance lifecycle management.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Compute technology and justification -- Fargate services}
+\label{tab:compute-tech}
+\begin{tabularx}{\textwidth}{|p{2.4cm}|p{1.8cm}|X|p{3.8cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Technology}} &
+\textcolor{white}{\textbf{Why this choice}} &
+\textcolor{white}{\textbf{Why not the alternative}} \\
+\hline
+User Management & ECS Fargate & CRUD service with many endpoints; too large a codebase for a single Lambda function. & Lambda: function footprint too large; cold starts on low-traffic CRUD paths. \\ \hline
+Membership Management & ECS Fargate & Receives one authorization check per Playback start; the same running tasks serve many concurrent requests. & Lambda: cost grows linearly with invocation volume at this rate. \\ \hline
+Playback & ECS Fargate & Constant traffic that must scale horizontally. & EC2: manual instance management; risk of paying idle capacity between normal and peak. \\ \hline
+Catalog & ECS Fargate & Highest-demand service; requires low latency on every user session. & Lambda: cold starts and per-invocation cost are prohibitive at this volume. \\ \hline
+Content Management & ECS Fargate & Full CRUD with continuous traffic, primarily driven by Catalog metadata lookups. & Lambda: constant high traffic makes per-invocation billing expensive. \\ \hline
+User Behavior & ECS Fargate (scheduled task, every 6~h) & Each run drains the SQS queue accumulated over 6~hours; execution time exceeds Lambda's 15-minute limit. & Lambda: hard 15-minute execution limit; would not drain the full queue per run. \\ \hline
+Recommendations Loader & ECS Fargate (task, monthly via Step Functions) & Bulk-loads batch inference output into DynamoDB; execution time for Brazil alone exceeds Lambda's 15-minute limit. & Lambda: 15-minute limit; the DynamoDB write phase for Brazil takes $\approx$72~min. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Fargate task size and state}
+\label{tab:task-size}
+\begin{tabularx}{\textwidth}{|p{2.4cm}|p{2cm}|p{2cm}|p{1.8cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{vCPU / Memory}} &
+\textcolor{white}{\textbf{Capacity per task}} &
+\textcolor{white}{\textbf{State}} &
+\textcolor{white}{\textbf{Reason}} \\
+\hline
+Catalog               & 1 vCPU / 2 GB   & 400 req/s              & Stateless        & State lives in DynamoDB; responses composed on each request. \\ \hline
+Content Management    & 1 vCPU / 2 GB   & 400 req/s              & Stateless        & State lives in RDS and S3. \\ \hline
+Playback              & 0.5 vCPU / 1 GB & 200 req/s              & Stateless        & Orchestrates calls to Membership and Content Management; holds no session state. \\ \hline
+Membership Management & 0.5 vCPU / 1 GB & 300 req/s              & Stateless        & State lives in RDS. \\ \hline
+User Management       & 0.5 vCPU / 1 GB & 200 req/s              & Stateless        & State lives in RDS; authentication handled by Cognito. \\ \hline
+User Behavior         & 2 vCPU / 4 GB   & $\approx$10{,}000 msg/s  & Stateless worker & In-memory buffer is transient; messages deleted from SQS only after S3 write confirms, so a restarted task does not lose data. \\ \hline
+Recommendations Loader& 1 vCPU / 2 GB   & $\approx$10{,}000 writes/s & Stateless worker & Reads from S3 and writes to DynamoDB; fully re-runnable. \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Note:} all services are stateless; persistent state lives in managed services (RDS, DynamoDB, S3, SQS). This enables horizontal scaling and task replacement without coordination.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Fargate task counts -- LatAm total}
+\label{tab:task-counts-latam}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Min}} &
+\textcolor{white}{\textbf{Normal}} &
+\textcolor{white}{\textbf{Peak}} &
+\textcolor{white}{\textbf{Max}} \\
+\hline
+Catalog               & 25 &  49 & 145 & 174 \\ \hline
+Content Management    & 30 &  59 & 174 & 208 \\ \hline
+Playback              &  9 &  17 &  51 &  61 \\ \hline
+Membership Management &  6 &  12 &  34 &  41 \\ \hline
+User Management       &  3 &   5 &  15 &  18 \\ \hline
+User Behavior         & \multicolumn{4}{c|}{1 task per region per run (scheduled every 6~h)} \\ \hline
+Recommendations Loader& \multicolumn{4}{c|}{1 task per region per month (via Step Functions)}  \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Fargate task counts per region -- Brazil (74\% of LatAm load)}
+\label{tab:task-counts-brazil}
+\begin{tabularx}{\textwidth}{|X|c|c|c|c|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Min}} &
+\textcolor{white}{\textbf{Normal}} &
+\textcolor{white}{\textbf{Peak}} &
+\textcolor{white}{\textbf{Max}} \\
+\hline
+Catalog               & 18 & 36 & 107 & 129 \\ \hline
+Content Management    & 22 & 43 & 129 & 154 \\ \hline
+Playback              &  7 & 13 &  38 &  45 \\ \hline
+Membership Management &  5 &  9 &  25 &  30 \\ \hline
+User Management       &  2 &  4 &  11 &  13 \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.35}
+\caption{Fargate task counts per region -- Colombia (19\%) and Chile (7\%) (minimum 2 tasks per region)}
+\label{tab:task-counts-co-cl}
+\begin{tabular}{|p{3.2cm}|c|c|c|c|c|c|c|c|}
+\hline
+\rowcolor[HTML]{1F2937}
+\multicolumn{1}{|c|}{\textcolor{white}{\textbf{Service}}} &
+\multicolumn{4}{c|}{\textcolor{white}{\textbf{Colombia (19\%)}}} &
+\multicolumn{4}{c|}{\textcolor{white}{\textbf{Chile (7\%)}}} \\
+\rowcolor[HTML]{1F2937}
+\multicolumn{1}{|c|}{} &
+\textcolor{white}{\textbf{Min}} & \textcolor{white}{\textbf{Normal}} &
+\textcolor{white}{\textbf{Peak}} & \textcolor{white}{\textbf{Max}} &
+\textcolor{white}{\textbf{Min}} & \textcolor{white}{\textbf{Normal}} &
+\textcolor{white}{\textbf{Peak}} & \textcolor{white}{\textbf{Max}} \\
+\hline
+Catalog               & 5 & 10 & 28 & 33 & 2 &  4 & 11 & 13 \\ \hline
+Content Management    & 6 & 12 & 33 & 40 & 3 &  5 & 13 & 15 \\ \hline
+Playback              & 2 &  4 & 10 & 12 & 2 &  2 &  4 &  5 \\ \hline
+Membership Management & 2 &  3 &  7 &  8 & 2 &  2 &  3 &  3 \\ \hline
+User Management       & 2 &  2 &  3 &  4 & 2 &  2 &  2 &  2 \\ \hline
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Batch task duration per region:} User Behavior processes $\approx$17.4~M / 4.5~M / 1.6~M messages per run in Brazil, Colombia, and Chile respectively ($\approx$29 / 7 / 3~min at 10{,}000~msg/s). Recommendations Loader writes $\approx$43.3~M / 11.1~M / 4.1~M items ($\approx$72 / 19 / 7~min).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Auto-scaling policies (ECS Service Auto Scaling)}
+\label{tab:autoscaling}
+\begin{tabularx}{\textwidth}{|p{2.6cm}|p{1.8cm}|p{5.0cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Scaling type}} &
+\textcolor{white}{\textbf{Primary metric (target)}} &
+\textcolor{white}{\textbf{Additional notes}} \\
+\hline
+Catalog, Content Management & Target tracking & \texttt{ALBRequestCountPerTarget} \newline Target: 16{,}800~req/min & CPU $>$70\%: scale-out; CPU $<$40\%: scale-in. Cooldown: 60~s out / 300~s in. Scheduled: raise min to Normal task count 30~min before the 5-hour peak window. \\ \hline
+Membership Management & Target tracking & \texttt{ALBRequestCountPerTarget} \newline Target: 12{,}600~req/min & Same CPU thresholds, cooldowns, and scheduled pre-scaling as above. \\ \hline
+Playback, User Management & Target tracking & \texttt{ALBRequestCountPerTarget} \newline Target: 8{,}400~req/min & Same CPU thresholds, cooldowns, and scheduled pre-scaling as above. \\ \hline
+User Behavior & Scheduled (RunTask) & EventBridge Scheduler every 6~h & No auto-scaling; 1 task per region per run. Alarm: \texttt{ApproximateAge\-OfOldestMessage} $>$7~h. \\ \hline
+Recommendations Loader & Scheduled (RunTask) & Step Functions, once per month & No auto-scaling; 1 task per region per month. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{AWS Lambda Functions}
+
+Lambda is used for functions that are simple, low-volume, or event-driven. Billing is per invocation with no idle cost, which is more efficient than a continuously running Fargate task for sporadic workloads.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Compute technology and justification -- Lambda functions}
+\label{tab:lambda-tech}
+\begin{tabularx}{\textwidth}{|p{1.8cm}|p{1.8cm}|X|p{3.8cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Function}} &
+\textcolor{white}{\textbf{Technology}} &
+\textcolor{white}{\textbf{Why this choice}} &
+\textcolor{white}{\textbf{Why not the alternative}} \\
+\hline
+Payment & AWS Lambda & Simple two-step function: create the payment order in Stripe and store the result in RDS. Traffic is low and bursty ($\approx$23~payments/s average). & Fargate / EC2: would keep tasks running for $\approx$23~req/s, paying idle compute around the clock. \\ \hline
+Reports & AWS Lambda & Analysts query reports pre-generated by Athena every 7~days; very few requests per day. & EC2 / Fargate: would remain idle almost continuously for this access pattern. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Lambda function size, state and concurrency}
+\label{tab:lambda-size}
+\begin{tabularx}{\textwidth}{|p{1.6cm}|p{1.3cm}|p{1.5cm}|p{2.6cm}|p{1.8cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Function}} &
+\textcolor{white}{\textbf{Memory}} &
+\textcolor{white}{\textbf{Avg.\ duration}} &
+\textcolor{white}{\textbf{Concurrency (normal / peak)}} &
+\textcolor{white}{\textbf{Reserved concurrency}} &
+\textcolor{white}{\textbf{State and notes}} \\
+\hline
+Payment & 512~MB & $\approx$1.5~s & $\approx$34 / $\approx$102 & 150 & Stateless; state in RDS and Stripe. Idempotency key required for retries. \\ \hline
+Reports  & 256~MB & $\approx$1~s   & $<$5 / $<$5           & 10  & Stateless; reads pre-generated reports from S3 only. \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Lambda scaling:} concurrency scales automatically; no scaling policies are required. Active controls are reserved concurrency (to protect the per-region account quota of 1{,}000 concurrent executions) and CloudWatch alarms on \texttt{Throttles} $>$ 0 and \texttt{Duration}~p95.
+
+\FloatBarrier
 
 \section{Networking Design}
 sd
