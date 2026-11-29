@@ -666,7 +666,144 @@ Temporary or regenerable data; not backed up. \\ \hline
 \FloatBarrier
 
 \section{Communication Infrastructure}
-sd
+Asynchronous communication uses Amazon~SQS~Standard (behavior events) and Amazon~EventBridge~Scheduler (scheduled tasks). Synchronous service-to-service communication remains REST, as defined in Delivery~2. SNS is not used for inter-service communication because every flow has a single consumer (no fan-out is needed); it is used only for alarm notifications (see Section~Operations).
+
+\subsection{Amazon SQS}
+
+A single asynchronous pattern is in use: Playback publishes session events to the \texttt{behavior-events} queue, which User Behavior (Fargate) drains on a schedule.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{SQS queue configuration (one queue per region: \texttt{behavior-events-\{br|co|cl\}})}
+\label{tab:sqs-config}
+\begin{tabularx}{\textwidth}{|p{3cm}|p{4cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Parameter}} &
+\textcolor{white}{\textbf{Value}} &
+\textcolor{white}{\textbf{Reason}} \\
+\hline
+Queue type &
+Standard &
+No strict ordering needed (each event has its own timestamp); nearly unlimited throughput. FIFO is not required. \\ \hline
+Message body &
+One session summary: \texttt{customerId}, \texttt{contentId}, \% watched, completed/abandoned, timestamp — $\approx$200~bytes JSON &
+One event per viewing session, not per user action. \\ \hline
+Producer batching &
+\texttt{SendMessageBatch}, 10~messages per call &
+10$\times$ fewer API requests from Playback tasks. \\ \hline
+Message retention &
+4~days &
+Covers 16 consecutive failed runs (every 6~h); events older than 4~days are lost only if processing is fully stopped. \\ \hline
+Visibility timeout &
+5~minutes &
+Greater than the time to process one block of $\approx$100{,}000 messages (read $\approx$10~s at 10{,}000~msg/s + S3 write + SQS delete), with margin. \\ \hline
+Receive &
+Long polling (\texttt{WaitTimeSeconds = 20}), 10~messages per \texttt{ReceiveMessage} &
+Reduces empty receives and eliminates wasted polling cycles. \\ \hline
+Dead-letter queue &
+\texttt{behavior-events-dlq-}\newline\texttt{\{region\}},
+\texttt{maxReceiveCount~=~3},\newline retention 14~days &
+Malformed messages are isolated and do not block the run. \\ \hline
+Encryption &
+SSE-SQS &
+Encryption at rest with no key management overhead. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{SQS volume per region}
+\label{tab:sqs-volume}
+\begin{tabularx}{\textwidth}{|p{4cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Metric}} &
+\textcolor{white}{\textbf{Value}} \\
+\hline
+Events per day (LatAm) &
+$\approx$94~M $\rightarrow$ $\approx$1{,}100~msg/s average, $\approx$3{,}300~msg/s at peak. Brazil peak: $3{,}300 \times 0.74 \approx 2{,}440$~msg/s. \\ \hline
+Backlog per 6-h run &
+$94\,\text{M} \div 4 \approx 23.5$~M messages (BR $\approx$17.4~M, CO $\approx$4.5~M, CL $\approx$1.6~M). \\ \hline
+In-flight limit &
+SQS allows $\approx$120{,}000 in-flight messages per queue. The consumer processes blocks of $\approx$100{,}000 and deletes each block only after the S3 write confirms. \\ \hline
+API requests per day &
+$\approx$9.4~M \texttt{SendMessageBatch} + 9.4~M \texttt{ReceiveMessage} + 9.4~M \texttt{DeleteMessageBatch} $\approx$ 28~M requests/day ($\approx$850~M/month). Each batch of 10 $\times$ 200~B is $<$ 64~KB, billed as 1~request. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Amazon EventBridge}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{EventBridge Scheduler -- scheduled rules}
+\label{tab:eventbridge-schedules}
+\begin{tabularx}{\textwidth}{|p{4.5cm}|p{3.5cm}|p{2.8cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Schedule}} &
+\textcolor{white}{\textbf{Expression}} &
+\textcolor{white}{\textbf{Target}} &
+\textcolor{white}{\textbf{Purpose}} \\
+\hline
+\texttt{behavior-pipeline-\{region\}}\newline$\times$3 &
+\texttt{cron(0 0,6,12,18}\newline\texttt{* * ? *)} &
+ECS RunTask: User Behavior (Fargate, 1 task) &
+Drain the SQS queue and write the interactions CSV to S3 (4 runs/day). \\ \hline
+\texttt{monthly-recommendations} &
+\texttt{cron(0 2 1 * ? *)}\newline time zone \texttt{America/Bogota} &
+Step Functions \texttt{StartExecution} &
+Import $\rightarrow$ training $\rightarrow$ batch inference $\rightarrow$ Recommendations Loader (DynamoDB). \\ \hline
+\texttt{weekly-reports} &
+\texttt{cron(0 3 ? * MON *)} &
+Step Functions \texttt{StartExecution} &
+RDS snapshot export to S3 (Parquet) $\rightarrow$ Athena query $\rightarrow$ report saved to the reports bucket. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item Scheduler is serverless: no infrastructure runs between executions.
+    \item \texttt{cron()} expressions are used instead of \texttt{rate()} so that runs always occur at the same low-traffic time of day.
+    \item Each schedule has a retry policy of 3 attempts plus a DLQ for failed invocations.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{EventBridge default bus -- event rules}
+\label{tab:eventbridge-rules}
+\begin{tabularx}{\textwidth}{|p{4.5cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Rule / Source}} &
+\textcolor{white}{\textbf{Target and purpose}} \\
+\hline
+CloudWatch Alarm \texttt{behavior-backlog-}\newline\texttt{\{region\}} enters ALARM state &
+ECS RunTask: 1 extra User Behavior task (catch-up run). See Consumer Scaling below. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Consumer Scaling}
+
+\begin{itemize}[leftmargin=*]
+    \item SQS~Standard scales automatically; no capacity configuration is required.
+    \item User Behavior runs \textbf{one task per region per scheduled run}. Continuous auto-scaling is intentionally avoided: a single task per run keeps user--title aggregation consistent within that run.
+    \item \textbf{Catch-up policy} based on queue depth:
+    \begin{itemize}
+        \item \textbf{Alarm 1 -- backlog depth:} \texttt{ApproximateNumberOfMessagesVisible} $>$ 1.5$\times$ one run's backlog (BR $>$ 26~M, CO $>$ 6.7~M, CL $>$ 2.4~M) \textbf{or} \texttt{ApproximateAgeOfOldestMessage} $>$ 7~h $\rightarrow$ an EventBridge rule triggers one extra task (catch-up run).
+        \item \textbf{Alarm 2 -- DLQ depth:} DLQ \texttt{ApproximateNumberOfMessagesVisible} $>$ 0 $\rightarrow$ SNS notification for manual review.
+    \end{itemize}
+    \item Producers (Playback tasks) scale with their own ECS target-tracking policy. SQS absorbs any ingest peak (up to 3$\times$ normal) without configuration changes.
+\end{itemize}
+
+\FloatBarrier
 
 \section{Operations}
 sd

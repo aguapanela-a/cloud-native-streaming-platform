@@ -1,5 +1,5 @@
 # Fdb version 4
-["pdflatex"] 1795977027.7398 "c:/Users/Usuario/Desktop/Materias/Cloud Computing/Final Project - Cloud Computing/docs/delivery_3/latex_document/main.tex" "main.pdf" "main" 1795977029.39276 0
+["pdflatex"] 1795977777.18244 "c:/Users/Usuario/Desktop/Materias/Cloud Computing/Final Project - Cloud Computing/docs/delivery_3/latex_document/main.tex" "main.pdf" "main" 1795977778.80526 0
   "../diagrams/cloud_architecture_catalog.pdf" 1795967414 23977 8da827b87d32a1b1c91bb8f763e1cebf ""
   "../diagrams/cloud_architecture_high_level.pdf" 1795967733 45971 442724a3794f48e4f0686c745e7211c2 ""
   "../diagrams/cloud_architecture_payment.pdf" 1795967610 17319 4a5c81d09d6bf5c7c1cf3d7b021a4a5f ""
@@ -197,10 +197,10 @@
   "C:/Users/Usuario/AppData/Local/Programs/MiKTeX/tex/latex/tools/tabularx.sty" 1761901070 7243 a2c17f18e2c9b702b84fad03d5f9c78b ""
   "C:/Users/Usuario/AppData/Local/Programs/MiKTeX/tex/latex/url/url.sty" 1388490452 12796 8edb7d69a20b857904dd0ea757c14ec9 ""
   "C:/Users/Usuario/AppData/Local/Programs/MiKTeX/tex/latex/xcolor/xcolor.sty" 1729265222 55384 b454dec21c2d9f45ec0b793f0995b992 ""
-  "c:/Users/Usuario/Desktop/Materias/Cloud Computing/Final Project - Cloud Computing/docs/delivery_3/latex_document/main.tex" 1795977026 35722 225be72f8c3e94797fc095913585cd57 ""
-  "main.aux" 1795977029 9333 cbc3c1e9e338e9ebac5068fd6d7980f5 "pdflatex"
-  "main.out" 1795977029 4096 8b6af8a14de963b9e75fa219e0a6ee46 "pdflatex"
-  "main.tex" 1795977026 35722 225be72f8c3e94797fc095913585cd57 ""
+  "c:/Users/Usuario/Desktop/Materias/Cloud Computing/Final Project - Cloud Computing/docs/delivery_3/latex_document/main.tex" 1795977776 42421 ff687e61149594dad16b95be7fba8f4d ""
+  "main.aux" 1795977778 10802 2bde195b0dc43a897e3fdf14311eb128 "pdflatex"
+  "main.out" 1795977778 4499 647db273f1bf423192d8c28f9ccf900b "pdflatex"
+  "main.tex" 1795977776 42421 ff687e61149594dad16b95be7fba8f4d ""
   (generated)
   "main.aux"
   "main.log"
