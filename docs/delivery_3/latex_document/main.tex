@@ -410,7 +410,260 @@ Reports  & 256~MB & $\approx$1~s   & $<$5 / $<$5           & 10  & Stateless; re
 sd
 
 \section{Data Infrastructure}
-sd
+Each service owns its storage, following the data-ownership rule established in Delivery~2. The platform uses Amazon~RDS for PostgreSQL (relational), Amazon~DynamoDB (recommendations index), Amazon~S3 (object storage), and Amazon~CloudFront (edge cache).
+
+\subsection{Relational Databases (Amazon RDS for PostgreSQL)}
+
+Table~\ref{tab:rds-load} shows the peak read/write load per database at the LatAm level and the Brazil region (74\%).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{RDS peak load per database (LatAm total and Brazil region)}
+\label{tab:rds-load}
+\begin{tabularx}{\textwidth}{|p{2.8cm}|X|p{3.8cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Database}} &
+\textcolor{white}{\textbf{LatAm peak load}} &
+\textcolor{white}{\textbf{Brazil (74\%) peak load}} \\
+\hline
+User Management &
+2{,}020~req/s (80\% read / 20\% write) &
+$\approx$1{,}200~reads/s; $\approx$300~writes/s \\ \hline
+Membership Management &
+7{,}070~validations/s (one per Playback start); writes $\approx$50/s (subscription changes) &
+$\approx$5{,}230~reads/s; $\approx$37~writes/s \\ \hline
+Payment &
+58{,}500{,}000 / (30 $\times$ 86{,}400) $\approx$ 22.6~pay/s normal; peak 3$\times$ $\approx$ 68/s; $\approx$2 writes/payment $\rightarrow$ $\approx$136~writes/s &
+$\approx$100~writes/s \\ \hline
+Content Management &
+Catalog reads ($\approx$48{,}000~req/s peak) served from an in-memory cache inside each Fargate task (8{,}500 titles $\times$ $\approx$2~KB $\approx$ 17~MB, refreshed every 5~min). &
+RDS only receives admin CRUD and cache refreshes (low load). Cache is rebuildable; tasks remain stateless. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{RDS instance configuration (PostgreSQL, gp3, storage autoscaling, Multi-AZ in all regions)}
+\label{tab:rds-config}
+\begin{tabularx}{\textwidth}{|p{2.4cm}|p{2.4cm}|p{2.2cm}|p{2.2cm}|p{2.2cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Database}} &
+\textcolor{white}{\textbf{Brazil}} &
+\textcolor{white}{\textbf{Colombia}} &
+\textcolor{white}{\textbf{Chile}} &
+\textcolor{white}{\textbf{Storage (BR/CO/CL)}} &
+\textcolor{white}{\textbf{Read replicas}} \\
+\hline
+User Management &
+db.r6g.large &
+db.m6g.large &
+db.m6g.large &
+200 / 50 / 20~GB &
+None (low load; 58.5~M users $\times$ $\approx$2~KB $\approx$ 117~GB total) \\ \hline
+Membership Management &
+db.r6g.xlarge &
+db.r6g.large &
+db.m6g.large &
+100 / 50 / 20~GB &
+1 replica in BR (db.r6g.xlarge) to absorb $\approx$5{,}230 validation reads/s. Validations tolerate seconds of replication lag. \\ \hline
+Payment &
+db.m6g.large &
+db.m6g.large &
+db.m6g.large &
+600 / 150 / 60~GB &
+None (low load; writes go to the primary). BR: $\approx$43~GB/month $\times$ 13~months $\approx$ 559~GB. \\ \hline
+Content Management &
+db.r6g.large (primary) &
+Cross-region read replica &
+Cross-region read replica &
+20~GB (metadata $<$ 5~GB) &
+Single primary in Brazil; cross-region read replicas in Colombia and Chile also serve as DR copies. Same catalog in all regions. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Multi-AZ:} every instance has a synchronous standby in a second AZ with automatic failover ($\approx$1--2~min).
+    \item \textbf{Read replicas} are provisioned only where reads dominate and volume justifies the cost (Membership Management and Content Management).
+    \item \textbf{Availability trade-off:} RDS Multi-AZ carries a 99.95\% SLA, below the 99.99\% target from Delivery~1. This is accepted for cost and operational simplicity. Aurora PostgreSQL (99.99\% Multi-AZ SLA) is the upgrade path for Membership Management if the gap becomes unacceptable.
+    \item \textbf{Payment archival:} payment records older than 13~months are archived to S3 (see Backup Strategy).
+\end{itemize}
+
+\subsection{NoSQL Database (Amazon DynamoDB)}
+
+DynamoDB has a single use in this platform: storing the per-user recommendations generated monthly by Amazon Personalize.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{DynamoDB table design -- recommendations (one table per region)}
+\label{tab:dynamodb}
+\begin{tabularx}{\textwidth}{|p{3cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Attribute}} &
+\textcolor{white}{\textbf{Value / Notes}} \\
+\hline
+Partition key & \texttt{PK = USER\#\{customerId\}} — high cardinality, uniform distribution. No sort key, no GSIs: the only access pattern is \texttt{GetItem} by customer. \\ \hline
+Attributes & \texttt{items} (list of $\approx$25 content IDs), \texttt{modelVersion} (e.g., \texttt{2026-12}), \texttt{generatedAt}, \texttt{expiresAt} (TTL = \texttt{generatedAt} + 45~days, removes inactive users automatically). \\ \hline
+Item size & $\approx$300~bytes; total $\approx$58.5~M items $\approx$ 17.6~GB (Brazil $\approx$13~GB). \\ \hline
+Capacity mode & On-demand — traffic pattern is a monthly bulk write ($\approx$10{,}000~WRU/s during the load) followed by steady reads. No idle provisioned capacity. \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Capacity sizing (Brazil, peak):}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Reads:} 12{,}120~req/s (LatAm peak) $\times$ 0.74 $\approx$ 8{,}970~req/s in Brazil. Items $<$ 4~KB with eventually consistent reads cost 0.5~RRU each $\rightarrow$ $\approx$4{,}485~RRU/s.
+    \item \textbf{Monthly bulk write:} 43.3~M items in $\approx$72~min $\approx$ 10{,}000~WRU/s (1~WRU per item $<$ 1~KB).
+    \item Both are well below the default table quota of 40{,}000 read/write units per second.
+\end{itemize}
+
+\subsection{Caching (Amazon CloudFront)}
+
+CloudFront is the single managed cache layer. All S3 origins are private and accessed exclusively through Origin Access Control (OAC).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{CloudFront cache behaviors}
+\label{tab:cloudfront}
+\begin{tabularx}{\textwidth}{|p{3.2cm}|p{3.2cm}|p{1.5cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Path pattern}} &
+\textcolor{white}{\textbf{Origin}} &
+\textcolor{white}{\textbf{TTL}} &
+\textcolor{white}{\textbf{Notes}} \\
+\hline
+\texttt{/static/*} (JS, CSS) & frontend bucket & 1 year & File names include a content hash; a new deploy produces a new file name, so no invalidations needed. \\ \hline
+\texttt{/index.html} & frontend bucket & 60 s & Short TTL allows fast rollouts without cache invalidations. \\ \hline
+\texttt{/images/*} (thumbnails, posters) & media-images bucket & 30 days & Keys include a content hash; a new image gets a new URL. \\ \hline
+\texttt{/video/*} (HLS/DASH segments) & media-streaming bucket & 1 year & Segments are immutable. Served with CloudFront signed cookies. \\ \hline
+Video manifests & media-streaming bucket & 1 day & Short enough to pick up re-encoded manifests. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item Target cache hit ratio $\geq$ 90\% to minimize S3 origin requests and data-transfer costs.
+    \item Catalog metadata is not cached in CloudFront; it is cached in memory inside Content Management Fargate tasks (see Section~\ref{sec:rds}).
+\end{itemize}
+
+\subsection{Object Storage (Amazon S3)}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{S3 buckets, key structure, content and lifecycle}
+\label{tab:s3-buckets}
+\begin{tabularx}{\textwidth}{|p{2.0cm}|p{3.5cm}|p{2.3cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Bucket}} &
+\textcolor{white}{\textbf{Key structure}} &
+\textcolor{white}{\textbf{Content}} &
+\textcolor{white}{\textbf{Storage class / lifecycle}} \\
+\hline
+frontend-static &
+\texttt{/static/}\newline\texttt{\{hash\}.js}\newline\texttt{/index.html} &
+Web app (HTML, JS, CSS) &
+Standard; versioning enabled. \\ \hline
+media-source &
+\texttt{originals/}\newline\texttt{\{contentId\}/}\newline\texttt{\{file\}} &
+Original video files (MediaConvert input) &
+Standard $\rightarrow$ Glacier Flexible Retrieval 30~days after transcoding; versioning enabled. \\ \hline
+media-streaming &
+\texttt{contents/\{id\}/}\newline\texttt{\{protocol\}/\{res\}/}\newline\texttt{seg*.ts}\newline\texttt{manifest.m3u8} &
+MediaConvert output; served via CloudFront &
+Intelligent-Tiering (long-tail catalog). \\ \hline
+media-images &
+\texttt{contents/\{id\}/}\newline\texttt{\{type\}/}\newline\texttt{\{hash\}.jpg} &
+Thumbnails and posters &
+Standard; versioning enabled. \\ \hline
+behavior-data (per region) &
+\texttt{staging/\{run\}/}\newline\texttt{part-*.csv}\newline\texttt{interactions/}\newline\texttt{\{date\}T\{hh\}.csv} &
+Behavior pipeline output (Personalize format) &
+staging: expire after 1~day; interactions: expire after 90~days ($\approx$360~files, $\approx$54~GB). \\ \hline
+recommendations &
+\texttt{users-input/}\newline\texttt{\{yyyy-mm\}/}\newline\texttt{batch-output/}\newline\texttt{\{yyyy-mm\}/} &
+Batch inference input and output (JSON Lines) &
+Expire after 60~days. \\ \hline
+reports &
+\texttt{source/\{yyyy-ww\}/}\newline\texttt{weekly/\{yyyy-ww\}/}\newline\texttt{report.csv}\newline\texttt{athena-results/} &
+Weekly RDS export (Parquet), reports, Athena results &
+source: 30~days; weekly: Standard $\rightarrow$ Standard-IA 30~days $\rightarrow$ Glacier 1~year; athena-results: 7~days. \\ \hline
+logs &
+\texttt{cloudfront/}\newline\texttt{alb/} &
+Access logs &
+Expire after 90~days. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item All buckets are private with Block Public Access enabled and SSE-S3 encryption by default.
+    \item Media buckets (\texttt{media-source}, \texttt{media-streaming}, \texttt{media-images}) are centralized in Brazil; CloudFront delivers content to all three regions. Behavior and recommendations buckets are deployed per region.
+    \item Launch volume $\approx$75.6~TB (Delivery~1), mostly video in \texttt{media-streaming}.
+    \item Reports: Athena does not read RDS directly. A weekly RDS snapshot is exported to S3 in Parquet format and Athena queries that export.
+\end{itemize}
+
+\subsection{Backup Strategy}
+
+AWS Backup is the single orchestration tool, complemented by native service features. Only irreplaceable data is backed up.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Backup strategy by data store}
+\label{tab:backup}
+\begin{tabularx}{\textwidth}{|p{2.8cm}|p{3.2cm}|p{2cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Data}} &
+\textcolor{white}{\textbf{Method}} &
+\textcolor{white}{\textbf{Retention}} &
+\textcolor{white}{\textbf{Cross-region copy}} \\
+\hline
+RDS -- all databases &
+Automated backups + point-in-time recovery (RPO $\approx$ 5~min) &
+7~days (Payment: 35~days, financial data) &
+Monthly snapshot copied to another region (BR$\rightarrow$CL, CO$\rightarrow$BR, CL$\rightarrow$BR), kept 12~months. \\ \hline
+DynamoDB recommendations &
+Point-in-time recovery (PITR) &
+7~days &
+No -- can be regenerated from the batch inference output in S3. \\ \hline
+S3 media-source (originals) &
+Versioning + Cross-Region Replication &
+Noncurrent versions 30~days &
+Yes -- replicated to Glacier Deep Archive in a second region. Irreplaceable licensed assets. \\ \hline
+S3 media-streaming &
+No backup &
+— &
+Can be fully regenerated from the originals with MediaConvert. \\ \hline
+S3 media-images, frontend, reports &
+Versioning &
+Noncurrent versions 30~days &
+No. \\ \hline
+S3 behavior-data, recommendations &
+No backup &
+— &
+Temporary or regenerable data; not backed up. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item RTO target $<$ 1~h for a database restore from backup.
+    \item Multi-AZ automatic failover covers AZ-level failures without requiring a restore.
+\end{itemize}
+
+\FloatBarrier
 
 \section{Communication Infrastructure}
 sd

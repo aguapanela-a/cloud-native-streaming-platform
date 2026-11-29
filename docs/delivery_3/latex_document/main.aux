@@ -38,21 +38,40 @@
 \newlabel{tab:task-size}{{2}{11}{Fargate task size and state}{table.caption.9}{}}
 \@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Fargate task counts -- LatAm total}}{11}{table.caption.10}\protected@file@percent }
 \newlabel{tab:task-counts-latam}{{3}{11}{Fargate task counts -- LatAm total}{table.caption.10}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Fargate task counts per region (minimum 2 tasks per region)}}{12}{table.caption.11}\protected@file@percent }
-\newlabel{tab:task-counts-region}{{4}{12}{Fargate task counts per region (minimum 2 tasks per region)}{table.caption.11}{}}
-\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Auto-scaling policies (ECS Service Auto Scaling)}}{13}{table.caption.12}\protected@file@percent }
-\newlabel{tab:autoscaling}{{5}{13}{Auto-scaling policies (ECS Service Auto Scaling)}{table.caption.12}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Fargate task counts per region -- Brazil (74\% of LatAm load)}}{12}{table.caption.11}\protected@file@percent }
+\newlabel{tab:task-counts-brazil}{{4}{12}{Fargate task counts per region -- Brazil (74\% of LatAm load)}{table.caption.11}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Fargate task counts per region -- Colombia (19\%) and Chile (7\%) (minimum 2 tasks per region)}}{12}{table.caption.12}\protected@file@percent }
+\newlabel{tab:task-counts-co-cl}{{5}{12}{Fargate task counts per region -- Colombia (19\%) and Chile (7\%) (minimum 2 tasks per region)}{table.caption.12}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Auto-scaling policies (ECS Service Auto Scaling)}}{13}{table.caption.13}\protected@file@percent }
+\newlabel{tab:autoscaling}{{6}{13}{Auto-scaling policies (ECS Service Auto Scaling)}{table.caption.13}{}}
 \@writefile{toc}{\contentsline {subsection}{\numberline {3.3}AWS Lambda Functions}{13}{subsection.3.3}\protected@file@percent }
-\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Compute technology and justification -- Lambda functions}}{13}{table.caption.13}\protected@file@percent }
-\newlabel{tab:lambda-tech}{{6}{13}{Compute technology and justification -- Lambda functions}{table.caption.13}{}}
-\bibcite{oschina2026}{1}
-\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Lambda function size, state and concurrency}}{14}{table.caption.14}\protected@file@percent }
-\newlabel{tab:lambda-size}{{7}{14}{Lambda function size, state and concurrency}{table.caption.14}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Compute technology and justification -- Lambda functions}}{13}{table.caption.14}\protected@file@percent }
+\newlabel{tab:lambda-tech}{{7}{13}{Compute technology and justification -- Lambda functions}{table.caption.14}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Lambda function size, state and concurrency}}{14}{table.caption.15}\protected@file@percent }
+\newlabel{tab:lambda-size}{{8}{14}{Lambda function size, state and concurrency}{table.caption.15}{}}
 \@writefile{toc}{\contentsline {section}{\numberline {4}Networking Design}{14}{section.4}\protected@file@percent }
 \@writefile{toc}{\contentsline {section}{\numberline {5}Data Infrastructure}{14}{section.5}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {6}Communication Infrastructure}{14}{section.6}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {7}Operations}{14}{section.7}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {8}Segurity}{15}{section.8}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {9}Growth Scenarios}{15}{section.9}\protected@file@percent }
-\@writefile{toc}{\contentsline {section}{\numberline {10}Cost Analysis}{15}{section.10}\protected@file@percent }
-\gdef \@abspage@last{15}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}Relational Databases (Amazon RDS for PostgreSQL)}{14}{subsection.5.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces RDS peak load per database (LatAm total and Brazil region)}}{15}{table.caption.16}\protected@file@percent }
+\newlabel{tab:rds-load}{{9}{15}{RDS peak load per database (LatAm total and Brazil region)}{table.caption.16}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces RDS instance configuration (PostgreSQL, gp3, storage autoscaling, Multi-AZ in all regions)}}{16}{table.caption.17}\protected@file@percent }
+\newlabel{tab:rds-config}{{10}{16}{RDS instance configuration (PostgreSQL, gp3, storage autoscaling, Multi-AZ in all regions)}{table.caption.17}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}NoSQL Database (Amazon DynamoDB)}{17}{subsection.5.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {11}{\ignorespaces DynamoDB table design -- recommendations (one table per region)}}{17}{table.caption.18}\protected@file@percent }
+\newlabel{tab:dynamodb}{{11}{17}{DynamoDB table design -- recommendations (one table per region)}{table.caption.18}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.3}Caching (Amazon CloudFront)}{17}{subsection.5.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {12}{\ignorespaces CloudFront cache behaviors}}{18}{table.caption.19}\protected@file@percent }
+\newlabel{tab:cloudfront}{{12}{18}{CloudFront cache behaviors}{table.caption.19}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.4}Object Storage (Amazon S3)}{19}{subsection.5.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {13}{\ignorespaces S3 buckets, key structure, content and lifecycle}}{19}{table.caption.20}\protected@file@percent }
+\newlabel{tab:s3-buckets}{{13}{19}{S3 buckets, key structure, content and lifecycle}{table.caption.20}{}}
+\bibcite{oschina2026}{1}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.5}Backup Strategy}{20}{subsection.5.5}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {14}{\ignorespaces Backup strategy by data store}}{20}{table.caption.21}\protected@file@percent }
+\newlabel{tab:backup}{{14}{20}{Backup strategy by data store}{table.caption.21}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Communication Infrastructure}{20}{section.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {7}Operations}{20}{section.7}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {8}Segurity}{21}{section.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {9}Growth Scenarios}{21}{section.9}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {10}Cost Analysis}{21}{section.10}\protected@file@percent }
+\gdef \@abspage@last{21}
