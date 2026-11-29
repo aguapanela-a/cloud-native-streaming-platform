@@ -1,1 +1,202 @@
-hello
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage[table,xcdraw]{xcolor}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{booktabs}
+\usepackage[english]{babel}
+\usepackage{setspace}
+\usepackage{geometry}
+\usepackage{float}
+\usepackage[justification=centering]{caption}
+\usepackage{ragged2e}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{colortbl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{positioning, fit, arrows.meta, calc, shapes.multipart} \usepackage{enumitem}
+\usepackage{placeins}
+
+
+% APA style formatting
+\geometry{a4paper, margin=1in}
+\setstretch{1.5}
+\captionsetup[table]{labelfont=bf, justification=raggedright, singlelinecheck=false}
+\captionsetup[figure]{font=small, labelfont=bf, justification=raggedright, singlelinecheck=false}
+
+\title{Cloud Native Streaming Platform Netflix-inspired}
+\author{ Santiago Antonio Gualteros Bustos \\ Nicolas Castro Rivera \\ Andrés Julian Vargas Medina \\ Erick Santiago Buitrago Peña   }
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Executive Summary}
+In this delivery is abordated the Cloud Architecture built using the Software Architecture determined in the last 
+delivery. There are the diagramas, services from the cloud selected. For this work the provider cloud selected is AWS - 
+Amazon Web Services. It provides the basic services for computing, networking storage, etc and some specialized services in
+functions need to our system. Each will be detailed in this document. 
+
+\section{Cloud Architecture Diagram}
+AWS (Amazon Web Services) is the cloud provider for this platform; every service defined in Delivery~2 maps to one or more AWS-managed resources. The subsections below present a high-level overview followed by per-flow diagrams for each major concern.
+
+\subsection{High-Level Architecture}
+Figure~\ref{fig:cloud-high-level} shows the end-to-end request path and the grouping of AWS resources into functional layers.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_high_level.pdf}
+\caption{High-level AWS architecture of the cloud-native streaming platform.}
+\label{fig:cloud-high-level}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Entry path:} Route~53 $\rightarrow$ CloudFront $\rightarrow$ API~Gateway $\rightarrow$ ALB $\rightarrow$ ECS~Fargate services or Lambda functions $\rightarrow$ RDS / S3.
+    \item \textbf{Networking group:} Route~53 (DNS routing) and a VPC with public and private subnets hosting all compute resources.
+    \item \textbf{Compute group:} ECS~Fargate for long-running and high-volume services; container images stored in ECR; Lambda for simple, event-driven functions.
+    \item \textbf{Data group:} Amazon~RDS for relational stores, S3 for object storage (video files, thumbnails, behavior CSVs), and DynamoDB for the recommendations index.
+    \item \textbf{Frontend:} CloudFront serves static assets (HTML, JS, CSS) and caches thumbnail images stored in S3.
+    \item \textbf{Monitoring:} CloudWatch (metrics and logs) and X-Ray (distributed tracing) cover all services.
+\end{itemize}
+
+\subsection{User Management and Authentication}
+Figure~\ref{fig:cloud-users} shows how user CRUD operations and authentication are separated between an internal Fargate service and Amazon Cognito.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_users.pdf}
+\caption{User Management and Authentication architecture.}
+\label{fig:cloud-users}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{User Management} runs on ECS~Fargate with its own RDS instance and handles all user CRUD operations (register, read, update, deactivate). Fargate is chosen because the service's data model and operation set are too large for Lambda.
+    \item \textbf{Authentication} is fully delegated to \textbf{Amazon Cognito}, which manages registration, login, token issuance (access and refresh), password changes, and access control. Cognito also supports WebAuthn, SMS~OTP, and social-network providers (Google, Facebook, etc.).
+\end{itemize}
+
+\subsection{Payment}
+Figure~\ref{fig:cloud-payment} illustrates the Payment service deployed as an AWS Lambda function integrating with Stripe and an RDS instance.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_payment.pdf}
+\caption{Payment service architecture.}
+\label{fig:cloud-payment}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Lambda Payment} receives the payment request via API~Gateway, calls the Stripe~API to process the transaction, and persists the result in its dedicated RDS instance.
+    \item Lambda is chosen because the service performs exactly two actions (create payment order, store result); a persistent Fargate container is not justified for this workload.
+    \item \textbf{Stripe} is selected as the external payment gateway for its PCI~DSS Level~1 certification, which eliminates the compliance burden of handling raw card data from the platform.
+\end{itemize}
+
+\subsection{Playback and Streaming}
+Figure~\ref{fig:cloud-streaming} shows how a playback request is validated, the content reference resolved, and the media delivered.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_streaming.pdf}
+\caption{Playback and Streaming architecture.}
+\label{fig:cloud-streaming}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Playback} (Fargate) validates the customer's membership by calling \textbf{Membership Management} (Fargate + RDS) and retrieves the content reference from \textbf{Content Management} (Fargate + RDS + S3).
+    \item \textbf{Video delivery} is handled by \textbf{AWS Elemental MediaConvert}, a managed transcoding service that removes the need to implement HLS/DASH encoding and protocol configuration in-house.
+    \item Membership Management uses Fargate instead of Lambda because it receives continuous synchronous validation calls from Playback, making per-invocation Lambda billing more costly than allocated Fargate compute.
+\end{itemize}
+
+\subsection{Behavior Data Pipeline and Recommendation Engine}
+Figure~\ref{fig:cloud-recommendation} shows the asynchronous pipeline that converts raw playback events into trained recommendation models.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_recommendation_engine.pdf}
+\caption{Behavior Data Pipeline and Recommendation Engine architecture.}
+\label{fig:cloud-recommendation}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Event generation:} At the end of each viewing session, Playback publishes a summary event to \textbf{Amazon SQS~Standard}, which acts as the buffer for all behavior data.
+    \item \textbf{Scheduling:} \textbf{EventBridge Scheduler} periodically triggers a \textbf{Fargate (User Behavior)} task via ECS~RunTask.
+    \item \textbf{Processing:} The Fargate task drains the SQS queue, filters and groups user--title interactions, and writes the result as CSV files to the S3 \texttt{interactions/} prefix.
+    \item \textbf{Storage lifecycle:} S3 applies a lifecycle rule to the \texttt{interactions/} folder, keeping only the most recent window of data for training.
+    \item \textbf{Monthly retraining:} \textbf{Amazon Personalize} imports the accumulated dataset from S3 and retrains the User-Personalization-v2 model on a fixed monthly schedule.
+    \item Fargate is used instead of Lambda because each processing run can exceed Lambda's maximum execution time limit.
+\end{itemize}
+
+\subsection{Catalog Construction}
+Figure~\ref{fig:cloud-catalog} shows the monthly workflow that builds and stores personalized recommendation lists for all users.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_catalog.pdf}
+\caption{Catalog construction and query-time architecture.}
+\label{fig:cloud-catalog}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Monthly trigger:} EventBridge Scheduler starts an \textbf{AWS Step Functions} workflow that sequences: Personalize import $\rightarrow$ training $\rightarrow$ user-list export to S3 $\rightarrow$ Personalize batch inference $\rightarrow$ Fargate Recommendations Loader.
+    \item \textbf{Recommendations Loader} (Fargate) reads the JSONL batch-inference output from S3 and bulk-loads one item per user into \textbf{DynamoDB} via \texttt{BatchWriteItem}.
+    \item \textbf{At query time:} Catalog (Fargate) reads the recommended IDs from DynamoDB, requests metadata and image references from Content Management, and returns a JSON response with CloudFront thumbnail URLs.
+    \item Users with no stored recommendations receive the trending/popular fallback list.
+\end{itemize}
+
+\subsection{Reports}
+Figure~\ref{fig:cloud-reports} shows the weekly report generation and on-demand analyst query flow.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/cloud_architecture_reports.pdf}
+\caption{Reports service architecture.}
+\label{fig:cloud-reports}
+\end{figure}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Generation:} EventBridge Scheduler fires periodically, triggering \textbf{Amazon Athena} to query the Content Management RDS instance and save the resulting reports to an S3 bucket.
+    \item \textbf{Query:} \textbf{Lambda Reports} handles analyst requests by reading pre-generated reports directly from S3.
+\end{itemize}
+
+\FloatBarrier
+
+\section{Compute Design}
+sd
+
+\section{Networking Design}
+sd
+
+\section{Data Infrastructure}
+sd
+
+\section{Communication Infrastructure}
+sd
+
+\section{Operations}
+sd
+
+\section{Segurity}
+
+\section{Growth Scenarios}
+
+\section{Cost Analysis}
+
+
+\begin{thebibliography}{99}
+
+\bibitem{oschina2026}
+OSCHINA,
+``Analysis of CDN and Open Connect Technology Behind Netflix's Instant
+Playback Without Lag,”
+2026.
+Available:
+\url{https://my.oschina.net/emacs_7998601/blog/19561072}
+
+
+\end{thebibliography}
+
+\end{document}
