@@ -812,6 +812,71 @@ sd
 
 \section{Growth Scenarios}
 
+\subsection*{20 Times Workload Increase}
+
+In this scenario, the peak workload increases from 101{,}000 to 2{,}020{,}000 requests per second, and all batch-processing volumes are multiplied by 20. The sizing recommendations below preserve the regional distribution and service roles defined in Deliveries 1 and 2.
+
+\subsubsection*{Compute}
+
+\textbf{How many additional instances are needed?}
+
+The Fargate task-count table shows 419 tasks at the current LatAm peak: 145 Catalog, 174 Content Management, 51 Playback, 34 Membership Management, and 15 User Management. A direct linear extrapolation to 20 times the current peak therefore requires 419 $\times$ 20 $=$ 8{,}380 tasks at the same time. This result is the aggregate requirement for the continuous Fargate services; it does not include the scheduled User Behavior and Recommendations Loader workers.
+
+The existing User Behavior worker processes approximately 17.4 million messages during each six-hour run in Brazil at 10{,}000 messages per second and takes approximately 29 minutes. Under a 20-times workload, Brazil receives approximately 348 million messages per run. Fifteen concurrent tasks can provide a combined capacity of approximately 150{,}000 messages per second and process this backlog in approximately 39 minutes. Across all of LatAm, the backlog is approximately 470 million messages, requiring approximately 52 minutes with 15 concurrent tasks.
+
+The monthly Recommendations Loader in Brazil processes approximately 43.3 million items at 10{,}000 writes per second and takes approximately 72 minutes. At 20 times the workload, Brazil has approximately 866 million items. One task would take approximately 24 hours, while 15 tasks can reduce the estimated execution time to approximately 96 minutes. The same architecture should be applied proportionally in Colombia and Chile, and the total task count must be allocated by region rather than concentrated in a single region.
+
+\textbf{Does the instance type need to change?}
+
+Keeping the current Fargate task sizes and adding tasks preserves the linear scaling model, but it creates a very large set of concurrent containers. To reduce the task count and shorten execution time, the CPU and memory allocated to Catalog, Content Management, and Recommendations Loader should be increased from the current baseline. The effect must be verified with load testing because request latency, CPU efficiency, database throughput, and DynamoDB write capacity can become new bottlenecks before Fargate CPU or memory is exhausted.
+
+\textbf{Are there bottlenecks that cannot be solved by horizontal scaling alone?}
+
+Horizontal scaling is appropriate for the stateless API services and batch workers, but scaling without supporting database and network limits would only move saturation to downstream components. SQS Standard itself can absorb the additional queue volume and should continue to use long polling. User Behavior needs concurrent consumers, while Recommendations Loader needs sufficient DynamoDB write capacity and regional task concurrency.
+
+\subsection*{Databases}
+
+\textbf{Can the current database configuration handle 20 times the write and read load?}
+
+No. The current RDS PostgreSQL configuration has one writable primary per database. Amazon RDS read replicas can distribute read traffic, but they do not remove write pressure from the primary.
+
+At 20 times the documented peak, Membership Management receives approximately 141{,}400 validation reads per second across LatAm. User Management receives approximately 40{,}400 requests per second, including approximately 8{,}080 writes per second. Payment receives approximately 2{,}720 writes per second across LatAm. These volumes would exhaust or severely constrain the existing primary instances, connection pools, Write-Ahead Logging, and storage I/O.
+
+The database architecture should introduce the following changes:
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Amazon ElastiCache for Redis:} Place an in-memory cache in front of Membership Management and serve at least 95 percent of validation requests from cache. Database reads would be reduced from approximately 141{,}400 per second to approximately 7{,}070 per second at peak.
+    \item \textbf{Amazon Aurora PostgreSQL:} Migrate User Management and Payment to Aurora PostgreSQL. Its distributed storage, up to 15 read replicas, and automatic storage scaling address read growth and improve availability.
+    \item \textbf{Horizontal write sharding:} Partition the User Management and, if needed, Payment write paths across multiple primary database groups. User Management should use customer identity as the primary shard key, and cross-shard operations should be avoided for latency-sensitive requests.
+    \item \textbf{Regional capacity:} Retain the Brazil, Colombia, and Chile write capacity aligned with regional traffic; avoid routing all writes to Brazil.
+\end{itemize}
+
+\subsection*{Networking}
+
+\textbf{Are there network throughput or connection limit bottlenecks at 20 times load?}
+
+Yes. The public workload would reach 2{,}020{,}000 requests per second. Catalog, Playback, and User Management exceed the API Gateway regional request limit of 10{,}000 requests per second. API Gateway should not remain the public ingress path for these high-volume services.
+
+Amazon CloudFront should send catalog and playback requests directly to a regional Application Load Balancer. The Load Balancer should distribute traffic across ECS Fargate tasks in multiple Availability Zones through Auto Scaling Groups. User Management can use the same direct path while retaining authentication through Amazon Cognito. Membership Management remains an internal service called by Playback and does not require public API Gateway access. API Gateway can remain for low-volume paths and administrative operations.
+
+\subsection*{Communication}
+
+\textbf{Do queues need higher throughput configurations?}
+
+No SQS capacity configuration is required. SQS Standard provides virtually unlimited throughput and should remain the buffer between Playback and User Behavior. The existing long-polling configuration and 100{,}000-message processing blocks should be retained.
+
+\textbf{Are there consumer scaling limits?}
+
+The 120{,}000 in-flight message limit per SQS queue does not prevent the proposed concurrency as long as consumers process blocks smaller than the limit and maintain the regional queue separation. The existing catch-up alarm can be expanded from one extra task to the required batch of tasks. Recommendations Loader is not limited by SQS, but its consumers must coordinate DynamoDB capacity and retry behavior. On-demand billing or sufficient provisioned write capacity is required for the 20-times write rate.
+
+\subsection*{Costs}
+
+\textbf{How does the monthly cost change at 20 times workload?}
+
+CloudFront, S3, Lambda, DynamoDB, and Fargate costs are expected to grow approximately linearly when usage grows linearly, but they may grow faster if cache misses, duplicate batch retries, or request routing increase resource consumption. CloudFront origin costs, S3 storage and requests, Fargate task-hours, and Lambda invocations should therefore be monitored rather than estimated solely from traffic volume.
+
+The relational database layer will have a larger and less predictable cost increase. Amazon ElastiCache Redis adds continuous node charges. Aurora PostgreSQL has higher instance costs than standard RDS and also introduces distributed storage and I/O charges. Read replicas and Multi-AZ deployments add standby compute and inter-Availability Zone transfer costs. Horizontal sharding adds one or more primary database units and their storage and backup costs. At this scale, cross-region replication, retained snapshots, and backup storage must also be included in the estimate.
+
 \section{Cost Analysis}
 
 
