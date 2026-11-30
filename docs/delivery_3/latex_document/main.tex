@@ -666,7 +666,7 @@ Temporary or regenerable data; not backed up. \\ \hline
 \FloatBarrier
 
 \section{Communication Infrastructure}
-Asynchronous communication uses Amazon~SQS~Standard (behavior events) and Amazon~EventBridge~Scheduler (scheduled tasks). Synchronous service-to-service communication remains REST, as defined in Delivery~2. SNS is not used for inter-service communication because every flow has a single consumer (no fan-out is needed); it is used only for alarm notifications (see Section~Operations).
+Asynchronous communication uses Amazon~SQS~Standard (behavior events) and Amazon~EventBridge~Scheduler (scheduled tasks). Synchronous service-to-service communication remains REST, as defined in Delivery~2. SNS is not used for inter-service communication because every flow has a single consumer (no fan-out is needed); it is used only for alarm notifications (\ref{sec:operations}).
 
 \subsection{Amazon SQS}
 
@@ -806,14 +806,418 @@ ECS RunTask: 1 extra User Behavior task (catch-up run). See Consumer Scaling bel
 \FloatBarrier
 
 \section{Operations}
-sd
+\label{sec:operations}
+Observability is built only on managed AWS services: Amazon CloudWatch (logs, metrics, dashboards, alarms and Synthetics canaries), Amazon SNS (alarm notifications) and AWS X-Ray (distributed tracing). CloudWatch is a regional service, so each region (Brazil, Colombia and Chile) monitors itself with the same log groups, dashboards and alarms, defined as code so that the three regions stay identical. A single LatAm overview dashboard in Brazil aggregates the three.
 
+The main design constraint is \emph{volume}: the platform handles 33{,}850~req/s on average and 101{,}000~req/s at peak (Delivery~1). Per-request data (access logs) is therefore kept out of CloudWatch Logs, and traces are sampled; CloudWatch receives application events, metrics and alarms.
+
+\subsection{Logging}
+
+Every compute component writes to its own CloudWatch Logs log group with an explicit retention policy. ECS tasks use the \texttt{awslogs} driver (no extra container) and Lambda logs automatically.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{CloudWatch Logs -- log groups (same names in each region)}
+\label{tab:log-groups}
+\begin{tabularx}{\textwidth}{|p{3.6cm}|p{3.6cm}|p{1.7cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Component}} &
+\textcolor{white}{\textbf{Log group}} &
+\textcolor{white}{\textbf{Retention}} &
+\textcolor{white}{\textbf{What is logged}} \\
+\hline
+Catalog, Content Management, Playback, Membership Management, User Management (Fargate) &
+\texttt{/ecs/catalog}, \texttt{/ecs/content}, \texttt{/ecs/playback}, \texttt{/ecs/membership}, \texttt{/ecs/user-mgmt} &
+30 days &
+WARN and ERROR events, plus 1\% sampled INFO. \\ \hline
+User Behavior (scheduled task) &
+\texttt{/ecs/user-behavior} &
+30 days &
+One summary per run: messages read, files written, duration. \\ \hline
+Recommendations Loader (monthly task) &
+\texttt{/ecs/recs-loader} &
+30 days &
+Items written and throttled batches. \\ \hline
+Payment (Lambda) &
+\texttt{/aws/lambda/payment} &
+90 days &
+Each payment attempt: idempotency key, Stripe result, status. Never card data. \\ \hline
+Reports (Lambda) &
+\texttt{/aws/lambda/reports} &
+30 days &
+Report requests and errors. \\ \hline
+Step Functions (monthly recommendations, weekly reports) &
+\texttt{/sfn/\{state-machine\}} &
+30 days &
+State transitions, level ERROR. \\ \hline
+API Gateway &
+Execution logs, auto-named by API Gateway &
+30 days &
+Level ERROR only. \\ \hline
+ALB and CloudFront access logs &
+S3 \texttt{logs} bucket (Table~\ref{tab:s3-buckets}) &
+90 days &
+One line per request; queried on demand with Athena. \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Structured format.} Application logs are JSON with a fixed envelope: \texttt{timestamp}, \texttt{level}, \texttt{service}, \texttt{region}, \texttt{requestId}, \texttt{traceId}, \texttt{message} and a free-form \texttt{context} object. The same fields in every log group allow one CloudWatch Logs Insights query across services, and the \texttt{traceId} links a log line to its X-Ray trace.
+
+\noindent\textbf{Why access logs do not go to CloudWatch Logs.} At the Delivery~1 average, the platform serves $33{,}850 \times 86{,}400 \approx 2.92$~billion requests per day. With $\approx$300~bytes per access-log line, that is $\approx$877~GB/day ($\approx$26~TB/month) of ingestion, and up to $3\times$ more during the peak window. ALB and CloudFront native access logging to S3 avoids this: storage is cheap and the data remains queryable with Athena.
+
+\subsection{Monitoring}
+
+Each component is watched through the four golden signals: latency, traffic, errors and saturation. Table~\ref{tab:monitoring-metrics} lists the key metrics. Container Insights (standard) is enabled on the ECS clusters to obtain task counts.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{3.3cm}|p{7.2cm}|p{3.7cm}|}
+\caption{Key CloudWatch metrics by component}
+\label{tab:monitoring-metrics} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Component}} &
+\textcolor{white}{\textbf{Metrics}} &
+\textcolor{white}{\textbf{Signal}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Component}} &
+\textcolor{white}{\textbf{Metrics}} &
+\textcolor{white}{\textbf{Signal}} \\ \hline
+\endhead
+API Gateway (REST API) &
+\texttt{Count}, \texttt{Latency}, \texttt{IntegrationLatency}, \texttt{4XXError}, \texttt{5XXError} &
+Traffic, latency, errors. \\ \hline
+ALB (per target group) &
+\texttt{RequestCountPerTarget}, \texttt{TargetResponseTime} (p95), \texttt{HTTPCode\_Target\_5XX\_Count}, \texttt{HealthyHostCount} &
+Traffic, latency, errors, availability. \\ \hline
+ECS Fargate API services &
+\texttt{CPUUtilization}, \texttt{MemoryUtilization}; Container Insights \texttt{RunningTaskCount}, \texttt{DesiredTaskCount} &
+Saturation; whether auto-scaling keeps up. \\ \hline
+User Behavior and Recommendations Loader (batch tasks) &
+Custom: \texttt{BatchRunSuccess}, \texttt{MessagesProcessed}, \texttt{RunDurationSeconds} &
+Completion and duration against the expected $\approx$29 / 7 / 3~min (User Behavior) and $\approx$72 / 19 / 7~min (Loader) in Brazil / Colombia / Chile. \\ \hline
+Lambda (Payment, Reports) &
+\texttt{Invocations}, \texttt{Errors}, \texttt{Throttles}, \texttt{Duration} (p95), \texttt{ConcurrentExecutions}; custom \texttt{StripeCallLatency}, \texttt{StripeCallErrors} &
+All four signals; Stripe seen from our side. \\ \hline
+RDS (4 databases) &
+\texttt{CPUUtilization}, \texttt{DatabaseConnections}, \texttt{FreeStorageSpace}, \texttt{ReadLatency}, \texttt{WriteLatency}, \texttt{ReplicaLag} &
+Saturation and replication health. \\ \hline
+DynamoDB (recommendations) &
+\texttt{ConsumedReadCapacityUnits}, \texttt{ConsumedWriteCapacityUnits}, \texttt{ReadThrottleEvents}, \texttt{WriteThrottleEvents} &
+Traffic and saturation, especially during the monthly bulk load. \\ \hline
+SQS (\texttt{behavior-events}) &
+\texttt{ApproximateNumberOfMessagesVisible}, \texttt{ApproximateAgeOfOldestMessage}, DLQ depth &
+Backlog. \\ \hline
+Step Functions and EventBridge Scheduler &
+\texttt{ExecutionsFailed}, \texttt{ExecutionsTimedOut}, \texttt{ExecutionTime}; Scheduler \texttt{TargetErrorCount}, \texttt{InvocationsSentToDeadLetterCount} &
+Errors in the scheduled pipelines. \\ \hline
+S3 &
+\texttt{BucketSizeBytes}, \texttt{NumberOfObjects} &
+Growth against the $\approx$75.6~TB launch volume. \\ \hline
+CloudFront &
+\texttt{Requests}, \texttt{5xxErrorRate}, \texttt{CacheHitRate} (additional metrics enabled) &
+Errors; cache hit ratio against the 90\% target. \\ \hline
+\end{longtable}
+\normalsize
+
+\noindent\textbf{Dashboards.} Three dashboards per region, plus one cross-region view:
+\begin{itemize}[leftmargin=*]
+    \item \texttt{overview}: for each API service, p95 latency, requests, 5xx rate and CPU; API Gateway and CloudFront on top.
+    \item \texttt{data}: RDS, DynamoDB and S3 saturation.
+    \item \texttt{pipelines}: SQS backlog, User Behavior runs, and the monthly and weekly Step Functions executions.
+    \item \texttt{latam-overview} (Brazil): p95 latency, 5xx rate and running tasks against Max for each region. CloudFront and Route~53 metrics are published only in us-east-1, so their widgets read from that region.
+\end{itemize}
+
+\noindent\textbf{Synthetic monitoring.} Two CloudWatch Synthetics canaries per region run every 5~minutes (288 runs/day, 8{,}640/month each): one browses the public catalog through the real entry path (Route~53 $\rightarrow$ CloudFront $\rightarrow$ API Gateway $\rightarrow$ ALB) and measures end-to-end latency against the 500~ms target; the other calls a Payment health route that does not call Stripe.
+
+\subsection{Alerting}
+
+CloudWatch Alarms notify two SNS topics per region: \texttt{alerts-critical} (user impact now; pages the on-call engineer) and \texttt{alerts-warning} (needs attention within hours; goes to the team channel). Alarm actions must be in the same region as the alarm, so CloudFront and Route~53 alarms live in us-east-1. Alarms use M-of-N evaluation to avoid flapping, and notify on recovery. Alarms for batch jobs treat missing data as breaching, so a job that silently does not run also alarms. Table~\ref{tab:alarms} lists the alarms (per region unless noted); the SQS, Lambda throttling and catch-up alarms are the ones already defined in the Compute Design and Communication Infrastructure sections.
+
+\small
+\renewcommand{\arraystretch}{1.2}
+\begin{longtable}{|p{3.2cm}|p{5.6cm}|p{2.1cm}|p{2.5cm}|}
+\caption{CloudWatch alarms}
+\label{tab:alarms} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Alarm}} &
+\textcolor{white}{\textbf{Condition}} &
+\textcolor{white}{\textbf{Evaluation}} &
+\textcolor{white}{\textbf{Action}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Alarm}} &
+\textcolor{white}{\textbf{Condition}} &
+\textcolor{white}{\textbf{Evaluation}} &
+\textcolor{white}{\textbf{Action}} \\ \hline
+\endhead
+API latency (5 target groups) &
+ALB \texttt{TargetResponseTime} p95 $>$ 500~ms (synchronous target, Delivery~2) &
+3 of 5 $\times$ 1~min &
+Critical \\ \hline
+API errors (5 target groups) &
+5xx count / \texttt{RequestCount} $>$ 1\% &
+3 of 5 $\times$ 1~min &
+Critical \\ \hline
+Healthy hosts (5 target groups) &
+\texttt{HealthyHostCount} $<$ 2 (minimum one task per AZ) &
+2 of 2 $\times$ 1~min &
+Critical \\ \hline
+Capacity ceiling (5 services) &
+\texttt{RunningTaskCount} equals the service Max (Table~\ref{tab:task-counts-latam} and following) &
+10 of 10 $\times$ 1~min &
+Warning \\ \hline
+API Gateway errors &
+\texttt{5XXError} rate $>$ 1\% &
+3 of 5 $\times$ 1~min &
+Critical \\ \hline
+Payment errors &
+Lambda \texttt{Errors} / \texttt{Invocations} $>$ 1\% &
+2 of 3 $\times$ 1~min &
+Critical \\ \hline
+Stripe errors &
+\texttt{StripeCallErrors} / calls $>$ 5\% &
+2 of 3 $\times$ 1~min &
+Critical \\ \hline
+Lambda throttling &
+\texttt{Throttles} $>$ 0 (Table~\ref{tab:lambda-size}) &
+1 of 1 $\times$ 1~min &
+Critical (Payment), Warning (Reports) \\ \hline
+Payment concurrency &
+\texttt{ConcurrentExecutions} $>$ 120 (80\% of reserved 150; estimated peak $\approx$102) &
+3 of 3 $\times$ 1~min &
+Warning \\ \hline
+Payment duration &
+\texttt{Duration} p95 $>$ 3~s (2$\times$ the $\approx$1.5~s average) &
+3 of 5 $\times$ 1~min &
+Warning \\ \hline
+RDS saturation (per database) &
+CPU $>$ 80\%; connections $>$ 80\% of \texttt{max\_connections}; free storage $<$ 15\% &
+3 of 3 $\times$ 5~min &
+Warning \\ \hline
+RDS replica lag &
+Membership replica (Brazil) $>$ 10~s; Content Management cross-region replicas $>$ 60~s &
+3 of 3 $\times$ 1~min &
+Warning \\ \hline
+RDS failover &
+RDS event subscription: failover started &
+Event &
+Warning \\ \hline
+DynamoDB throttling &
+\texttt{ReadThrottleEvents} or \texttt{WriteThrottleEvents} $>$ 0 &
+5 of 5 $\times$ 1~min &
+Warning \\ \hline
+Behavior backlog &
+Alarm~1 in Consumer Scaling: backlog $>$ 1.5$\times$ one run, or oldest message $>$ 7~h &
+Per Communication Infrastructure &
+Catch-up task (Table~\ref{tab:eventbridge-rules}) and Warning \\ \hline
+Behavior DLQ &
+Visible messages in the DLQ $>$ 0 &
+1 of 1 $\times$ 5~min &
+Warning \\ \hline
+Batch run missed &
+\texttt{BatchRunSuccess} sum $<$ 1 over 7~h (6-h schedule plus 1-h margin) &
+1 of 1 &
+Warning \\ \hline
+Scheduled pipelines &
+Step Functions \texttt{ExecutionsFailed} or \texttt{ExecutionsTimedOut} $>$ 0; Scheduler \texttt{InvocationsSentToDeadLetterCount} $>$ 0 &
+1 of 1 $\times$ 5~min &
+Warning \\ \hline
+Transcoding failures &
+EventBridge rule: MediaConvert job state \texttt{ERROR} &
+Event &
+Warning \\ \hline
+Synthetic canaries &
+Synthetics \texttt{SuccessPercent} $<$ 100 &
+2 of 2 $\times$ 5~min &
+Critical \\ \hline
+Edge (us-east-1) &
+CloudFront \texttt{5xxErrorRate} $>$ 1\%; \texttt{CacheHitRate} $<$ 90\%; Route~53 health check failed &
+3 of 3 $\times$ 5~min &
+Critical (errors, health), Warning (cache) \\ \hline
+\end{longtable}
+\normalsize
+
+\subsection{Health Checks}
+
+ECS has no Kubernetes-style probes, so liveness and readiness map to two endpoints with two consumers. \texttt{/health/live} returns 200 whenever the process can respond and uses no dependencies; ECS uses it, so a temporary database outage does not make ECS kill every task. \texttt{/health/ready} also verifies the service's own database connection; the ALB uses it so traffic reaches only tasks that can serve it. Neither endpoint calls other services, to avoid cascading failures.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Health check configuration}
+\label{tab:health-checks}
+\begin{tabularx}{\textwidth}{|p{2.8cm}|p{3.8cm}|p{3.4cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Component}} &
+\textcolor{white}{\textbf{Check}} &
+\textcolor{white}{\textbf{Parameters}} &
+\textcolor{white}{\textbf{On failure}} \\
+\hline
+API services (5 ALB target groups) &
+ALB target-group check, \texttt{GET /health/ready} $\rightarrow$ 200 &
+Interval 15~s, timeout 5~s, healthy 2, unhealthy 3 &
+Target removed from rotation after 45~s; deregistration delay 30~s. \\ \hline
+Same containers (ECS) &
+Container health check, \texttt{GET /health/live} &
+Interval 30~s, timeout 5~s, 3 retries, start period 60~s &
+ECS stops the task and starts a replacement. The deployment circuit breaker rolls back a failing release. \\ \hline
+Payment, Reports (Lambda) &
+Synthetics canary, \texttt{GET /payments/health} (no Stripe call) and a report listing &
+Every 5~min, fail after 2 consecutive failures &
+Critical alarm (Table~\ref{tab:alarms}). \\ \hline
+User Behavior, Recommendations Loader (batch) &
+No endpoint; health is completion: \texttt{BatchRunSuccess} heartbeat and ECS task state-change events (exit code $\neq$ 0) &
+Every run &
+Warning alarm if a run is missed or fails. \\ \hline
+RDS &
+Built-in Multi-AZ monitoring &
+Continuous &
+Automatic failover ($\approx$1--2~min) and a Warning notification. \\ \hline
+Regional endpoints &
+Route~53 health check on each region's public API endpoint &
+Interval 30~s, failure threshold 3 &
+Critical alarm; DNS failover behavior is defined in Networking Design. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Distributed Tracing}
+\label{sec:tracing}
+
+AWS X-Ray follows one customer action across services. API Gateway (a REST API, since HTTP APIs do not support X-Ray) starts the trace and forwards the \texttt{X-Amzn-Trace-Id} header; the ALB forwards the header without emitting its own segment. Fargate services are instrumented with the AWS Distro for OpenTelemetry (ADOT) and a collector sidecar exporting to X-Ray, and propagate the header on every outbound REST call. Lambda functions use active tracing.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Playback:} API Gateway $\rightarrow$ Playback $\rightarrow$ Membership Management $\rightarrow$ RDS, and Playback $\rightarrow$ Content Management $\rightarrow$ RDS. The service map shows which hop consumes the 500~ms budget.
+    \item \textbf{Personalized catalog:} API Gateway $\rightarrow$ Catalog $\rightarrow$ DynamoDB \texttt{GetItem}, then Catalog $\rightarrow$ Content Management.
+    \item \textbf{Payment:} API Gateway $\rightarrow$ Lambda Payment $\rightarrow$ Stripe (HTTP subsegment) $\rightarrow$ RDS insert. One trace shows whether a slow checkout was caused by our code or by Stripe.
+    \item \textbf{Asynchronous hop:} Playback attaches the trace header to the SQS message, but the trace ends at the queue: User Behavior drains $\approx$100{,}000 messages per block every 6~hours, so batch runs are observed through metrics and logs, not traces.
+\end{itemize}
+
+\noindent\textbf{Sampling.} Tracing every request is not viable at this volume, so X-Ray sampling rules keep a fixed percentage plus a reservoir of 1~request/second, which guarantees traces on low-traffic paths. Sampling is decided at the entry point, so a sampled request is traced end to end. Because sampling also drops some failed requests, error investigation relies on logs (WARN and ERROR are always logged) and metrics; traces are used mainly for latency analysis.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{X-Ray sampling rules and estimated volume (LatAm total, 30-day month)}
+\label{tab:xray-sampling}
+\begin{tabularx}{\textwidth}{|p{4.2cm}|p{3.6cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Entry traffic}} &
+\textcolor{white}{\textbf{Sampling rule}} &
+\textcolor{white}{\textbf{Estimated traces/month}} \\
+\hline
+Payment &
+10\% + 1~req/s reservoir &
+$22.6 \times 0.10 \times 2.592\text{ M s} \approx$ 5.9~M \\ \hline
+Reports &
+100\% &
+Negligible (fewer than 5 concurrent requests, a few requests per day). \\ \hline
+Catalog, Playback, Content Management, Membership Management, User Management &
+0.1\% + 1~req/s reservoir &
+$33{,}850 \times 0.001 \times 2.592\text{ M s} \approx$ 88~M (upper bound: counts every request in the load model as an entry request). \\ \hline
+\textbf{Total} & & $\approx$ 94~M \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent The ADOT collector runs inside the same Fargate task as the application. We reserve 128~MB of the task memory for it; as with the other capacity assumptions in Compute Design, this must be validated by load testing, and if the collector causes contention the task size of the five API services increases by one Fargate step.
+
+\subsection{Observability Inputs for the Cost Analysis}
+
+The monitoring category of the cost estimate uses these quantities (prices from the AWS Pricing Calculator, with the pricing URL and access date cited there):
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Log groups:} $\approx$12 per region (7 ECS, 2 Lambda, 2 Step Functions, 1 API Gateway). Ingestion is application events only; $\approx$26~TB/month of access logs go to S3 instead.
+    \item \textbf{Custom metrics:} $\approx$5 per region (Stripe latency and errors, three batch metrics), plus Container Insights.
+    \item \textbf{Dashboards:} 10 (three per region plus \texttt{latam-overview}).
+    \item \textbf{Alarms:} $\approx$50 per region (Table~\ref{tab:alarms}), to be confirmed against the final deployment.
+    \item \textbf{Synthetics:} 2 canaries $\times$ 3 regions $\times$ 8{,}640 runs $=$ 51{,}840 runs/month.
+    \item \textbf{X-Ray:} $\approx$94~M traces/month (Table~\ref{tab:xray-sampling}).
+    \item \textbf{SNS:} alarm notifications only; negligible volume.
+\end{itemize}
 \section{Segurity}
 
 \section{Growth Scenarios}
 
 \section{Cost Analysis}
+\subsection{Monitoring (CloudWatch, X-Ray and Synthetics)}
 
+This category covers the observability plan of the Operations section. Unit prices are AWS list prices for US East (N.~Virginia), taken from the Amazon CloudWatch pricing page (\url{https://aws.amazon.com/cloudwatch/pricing/}, accessed 29~November 2026). That page does not list S\~ao Paulo prices, so the figures are a baseline: they must be re-run in the AWS Pricing Calculator with the deployment regions selected before submission. Quantities follow the Delivery~1 load model (33{,}850~req/s on average, 30-day month); the 20$\times$ scenario multiplies the request rate by 20.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Monthly monitoring cost (US East list prices)}
+\label{tab:monitoring-cost}
+\begin{tabularx}{\textwidth}{|p{2.7cm}|X|p{2.4cm}|p{1.9cm}|p{2.1cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Item}} &
+\textcolor{white}{\textbf{Quantity (initial)}} &
+\textcolor{white}{\textbf{Unit price}} &
+\textcolor{white}{\textbf{Initial (\$/month)}} &
+\textcolor{white}{\textbf{20$\times$ Growth (\$/month)}} \\
+\hline
+Logs ingestion &
+$\approx$430~GB/month (20$\times$: 8{,}600~GB) &
+\$0.50 per GB &
+215.00 & 4{,}300.00 \\ \hline
+Logs storage &
+$\approx$500~GB-month stored (20$\times$: 10{,}000) &
+\$0.03 per GB-month &
+15.00 & 300.00 \\ \hline
+Custom metrics &
+255: 15 custom + $\approx$240 Container Insights &
+\$0.30 per metric-month &
+76.50 & 76.50 \\ \hline
+Dashboards &
+10, of which 3 are free tier (7 billed) &
+\$3.00 per dashboard-month &
+21.00 & 21.00 \\ \hline
+Alarms &
+$\approx$180 alarm metrics (150 alarms, some with two metrics) &
+\$0.10 per alarm metric-month &
+18.00 & 18.00 \\ \hline
+Synthetics canaries &
+51{,}840 runs/month (6 canaries $\times$ 8{,}640) &
+\$0.0012 per run &
+62.21 & 62.21 \\ \hline
+X-Ray traces recorded &
+$\approx$93.6~M traces/month (20$\times$: 1{,}872~M) &
+\$5.00 per million &
+468.00 & 9{,}360.00 \\ \hline
+SNS notifications &
+Alarm notifications only (below the free tier) &
+--- &
+0.00 & 0.00 \\ \hline
+\textbf{Total} & & &
+\textbf{875.71} & \textbf{14{,}137.71} \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{How the quantities are derived.}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Application logs:} 1\% sampled INFO plus 0.5\% WARN/ERROR gives 1.5\% of requests producing one $\approx$300~byte line: $33{,}850 \times 0.015 \times 300~\text{B} \times 2{,}592{,}000~\text{s} \approx 395$~GB. Payment logs two lines per attempt: $22.6 \times 2 \times 300 \times 2{,}592{,}000 \approx 35$~GB. Total $\approx$430~GB/month.
+    \item \textbf{Stored logs:} 30-day retention keeps one month of application logs ($\approx$395~GB) and 90-day retention keeps three months of Payment logs ($3 \times 35 \approx 105$~GB): $\approx$500~GB-month.
+    \item \textbf{Custom metrics:} $\approx$5 per region (two Stripe metrics, three batch metrics) $\times$ 3 regions, plus $\approx$80 Container Insights metrics per region (an estimate: about 10 per service for 7 services, plus cluster metrics).
+    \item \textbf{Alarms:} $\approx$50 per region (Table~\ref{tab:alarms}) $\times$ 3 regions; alarms that divide two metrics (error rates) bill one alarm metric per metric used.
+    \item \textbf{Canaries:} 2 per region $\times$ 3 regions, every 5~minutes: $288 \times 30 = 8{,}640$ runs each.
+    \item \textbf{X-Ray:} Table~\ref{tab:xray-sampling}: $22.6 \times 0.10 + 33{,}850 \times 0.001$ traces/s over $2{,}592{,}000$~s. Trace retrieval is assumed to stay within the free tier.
+\end{itemize}
+
+\noindent\textbf{What scales and what does not.} Only logs and X-Ray grow with traffic; custom metrics, dashboards, alarms and canaries are fixed by the number of components. At 20$\times$, X-Ray alone is $\approx$\$9{,}360, so the sampling rates are the main cost lever: lowering the general rate from 0.1\% to 0.01\% and Payment from 10\% to 1\%, and INFO log sampling from 1\% to 0.1\%, reduces the 20$\times$ monitoring cost to $\approx$\$3{,}200/month (traces $\approx$187~M, $\approx$\$936; logs $\approx$3{,}860~GB, $\approx$\$1{,}931 ingestion).
+
+\noindent\textbf{Not included here.} Logs Insights queries (billed per GB scanned) and the S3 and Lambda usage behind the canaries are small and excluded. The ALB and CloudFront access logs belong to the S3 line, not to this table: $\approx$26~TB/month of access logs ($33{,}850 \times 86{,}400 \times 300$~B $\times$ 30), which with the 90-day expiry of the \texttt{logs} bucket means $\approx$79~TB stored at steady state.
 
 \begin{thebibliography}{99}
 
