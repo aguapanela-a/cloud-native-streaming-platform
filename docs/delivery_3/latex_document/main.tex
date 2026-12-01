@@ -1144,7 +1144,136 @@ The monitoring category of the cost estimate uses these quantities (prices from 
     \item \textbf{X-Ray:} $\approx$94~M traces/month (Table~\ref{tab:xray-sampling}).
     \item \textbf{SNS:} alarm notifications only; negligible volume.
 \end{itemize}
-\section{Segurity}
+\section{Security}
+\label{sec:security}
+Authentication is handled by Amazon~Cognito (JWT-based, no session state on the servers); authorization follows least-privilege IAM roles, one per service. Secrets are stored in AWS~Secrets~Manager, data at rest is encrypted with AWS~KMS, and all traffic is encrypted in transit with TLS~1.2+ using certificates from AWS~Certificate~Manager~(ACM). Network-layer controls (security groups, NACLs, VPC endpoints, WAF) are covered in the Networking Design section.
+
+\subsection{Authentication (Amazon Cognito)}
+
+A single Cognito User Pool serves all user types. Three groups map to the roles defined in Delivery~2 (RF-10): \textbf{customer}, \textbf{content-admin}, and \textbf{analyst}. Password policy enforces minimum length, complexity, and no reuse; MFA is optional for customers and mandatory for \texttt{content-admin} and \texttt{analyst}.
+
+\begin{enumerate}[leftmargin=*, label=\arabic*.]
+    \item The user signs in from the frontend (CloudFront) against the Cognito User Pool.
+    \item Cognito returns an \textbf{ID token} and an \textbf{access token} (JWT, valid 1~h) plus a \textbf{refresh token} (valid 30~days).
+    \item The frontend attaches \texttt{Authorization: Bearer <access token>} to every request.
+    \item API~Gateway validates the JWT using a Cognito authorizer (signature, expiration, issuer) \emph{before} forwarding to the ALB. Requests with a missing or invalid token are rejected with \texttt{401} at the edge.
+    \item Downstream services read the token claims: \texttt{sub}~=~\texttt{customerId}, \texttt{cognito:groups}~=~role. Admin endpoints (Content~Management CRUD, Reports) require group \texttt{content-admin} or \texttt{analyst}.
+    \item When the access token expires, the frontend silently exchanges the refresh token for a new access token (no re-login required).
+\end{enumerate}
+
+\subsection{Authorization (IAM)}
+
+Every service runs under its own IAM role with permissions scoped exclusively to its own resources; no service uses long-lived access keys. All ECS tasks additionally share a \textbf{task execution role} that permits only: pull images from ECR, write logs to CloudWatch~Logs, and read its own secrets from Secrets~Manager.
+
+\renewcommand{\arraystretch}{1.35}
+\small
+\begin{longtable}{|p{4cm}|p{3.2cm}|p{7.2cm}|}
+\caption{IAM role assignments} \label{tab:iam-roles} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Role}} &
+\textcolor{white}{\textbf{Used by}} &
+\textcolor{white}{\textbf{Allowed actions / resources}} \\
+\hline
+\endfirsthead
+\caption[]{IAM role assignments \emph{(continued)}} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Role}} &
+\textcolor{white}{\textbf{Used by}} &
+\textcolor{white}{\textbf{Allowed actions / resources}} \\
+\hline
+\endhead
+\hline
+\endfoot
+\endlastfoot
+\texttt{user-mgmt-task-role} & User Management (Fargate) & \texttt{secretsmanager:GetSecretValue} on its RDS secret. \\ \hline
+\texttt{membership-task-role} & Membership Management (Fargate) & \texttt{secretsmanager:GetSecretValue} on its RDS secret. \\ \hline
+\texttt{payment-lambda-role} & Payment (Lambda) & \texttt{secretsmanager:GetSecretValue} on the RDS secret and the Stripe API key. \\ \hline
+\texttt{playback-task-role} & Playback (Fargate) & \texttt{sqs:SendMessage} on the \texttt{behavior-events} queue; \texttt{secretsmanager:GetSecretValue} on the CloudFront signing key. \\ \hline
+\texttt{catalog-task-role} & Catalog (Fargate) & \texttt{dynamodb:GetItem} (read-only) on the recommendations table. \\ \hline
+\texttt{content-mgmt-task-role} & Content Management (Fargate) & \texttt{s3:GetObject/PutObject} on \texttt{media-source} and \texttt{media-images}; \texttt{mediaconvert:CreateJob}; \texttt{iam:PassRole} (MediaConvert role only); \texttt{secretsmanager:GetSecretValue} on its RDS secret. \\ \hline
+\texttt{user-behavior-task-role} & User Behavior (Fargate) & \texttt{sqs:ReceiveMessage/DeleteMessage/}\newline\texttt{GetQueueAttributes} on \texttt{behavior-events}; \texttt{s3:PutObject/GetObject/DeleteObject} on \texttt{behavior-data} (\texttt{staging/}, \texttt{interactions/}). \\ \hline
+\texttt{recs-loader-task-role} & Recommendations Loader (Fargate) & \texttt{s3:GetObject} on \texttt{recommendations/batch-output/}; \texttt{dynamodb:BatchWriteItem} on the recommendations table. \\ \hline
+\texttt{reports-lambda-role} & Reports (Lambda) & \texttt{s3:GetObject} on \texttt{reports/weekly/}. \\ \hline
+\texttt{monthly-sfn-role} & Step Functions (monthly) & \texttt{personalize:CreateDatasetImportJob}, \texttt{CreateSolutionVersion}, \texttt{CreateBatchInferenceJob}, \texttt{Describe*}; \texttt{ecs:RunTask}; \texttt{iam:PassRole} scoped to the Personalize dataset group and the Recommendations~Loader task. \\ \hline
+\texttt{weekly-sfn-role} & Step Functions (weekly) & \texttt{rds:StartExportTask}; \texttt{athena:StartQueryExecution}; \texttt{s3:GetObject/PutObject} on the Content~Management RDS snapshots and \texttt{reports} bucket. \\ \hline
+\texttt{scheduler-role} & EventBridge Scheduler & \texttt{ecs:RunTask} on the User~Behavior task; \texttt{states:StartExecution} on both state machines; \texttt{iam:PassRole}. \\ \hline
+\texttt{personalize-service-role} & Amazon Personalize & \texttt{s3:GetObject/ListBucket} on \texttt{interactions/} and \texttt{users-input/} (read); \texttt{s3:PutObject} on \texttt{batch-output/} (write); \texttt{kms:Decrypt}. \\ \hline
+\texttt{mediaconvert-role} & AWS Elemental MediaConvert & \texttt{s3:GetObject} on \texttt{media-source} (read); \texttt{s3:PutObject} on \texttt{media-streaming} (write). \\ \hline
+\end{longtable}
+\normalsize
+\renewcommand{\arraystretch}{1}
+
+\noindent Human access uses separate admin roles (MFA required) and read-only roles; the AWS root account is locked.
+
+\subsection{Secrets Management (AWS Secrets Manager)}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Secrets in AWS Secrets Manager}
+\label{tab:secrets}
+\begin{tabularx}{\textwidth}{|p{5cm}|p{3.5cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Secret}} &
+\textcolor{white}{\textbf{Used by}} &
+\textcolor{white}{\textbf{Rotation}} \\
+\hline
+RDS credentials (one per database: User~Mgmt, Membership, Payment, Content~Mgmt) & Its own service & Automatic, every 30~days (Secrets Manager Lambda rotator). \\ \hline
+Stripe API key and webhook signing secret & Payment (Lambda) & Manual, when Stripe rotates them. \\ \hline
+CloudFront key pair for signed cookies / URLs & Playback (Fargate) & Manual, every year. \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item ECS tasks receive secrets at startup via the \texttt{secrets} field in the task definition (injected as environment variables from Secrets~Manager); Lambda reads them with the SDK and caches them for the lifetime of the execution environment. Secrets never appear in source code, container images, or plaintext environment variables.
+    \item Non-secret configuration (queue names, table names, bucket names) is stored in SSM~Parameter~Store.
+    \item TLS certificates are managed by ACM (automatic renewal); they are not stored as secrets.
+\end{itemize}
+
+\subsection{Data Encryption}
+
+\subsubsection*{At Rest (AWS KMS)}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Encryption at rest}
+\label{tab:encryption-rest}
+\begin{tabularx}{\textwidth}{|p{5cm}|p{2.2cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Data store}} &
+\textcolor{white}{\textbf{Encryption}} &
+\textcolor{white}{\textbf{Key}} \\
+\hline
+RDS (all databases) & KMS & Customer-managed key (CMK), annual automatic rotation. \\ \hline
+DynamoDB recommendations table & KMS & AWS managed key (\texttt{aws/dynamodb}). \\ \hline
+Secrets Manager & KMS & Customer-managed key. \\ \hline
+Amazon Personalize dataset group & KMS & Customer-managed key. \\ \hline
+S3: \texttt{behavior-data}, \texttt{recommendations}, \texttt{reports} (personal / business data) & SSE-KMS + S3 Bucket Keys & Customer-managed key; S3~Bucket~Keys reduce per-request KMS calls. \\ \hline
+S3: \texttt{media-source}, \texttt{media-streaming}, \texttt{media-images}, \texttt{frontend-static} & SSE-S3 & S3-managed key; KMS per-request cost offers no real benefit for public content served at high volume through CloudFront. \\ \hline
+SQS \texttt{behavior-events} & SSE-SQS & SQS-managed key. \\ \hline
+RDS backups and snapshots & Inherited & Same CMK as the source database. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsubsection*{In Transit (TLS 1.2+, ACM certificates)}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{CloudFront:} viewer protocol policy set to \emph{Redirect HTTP to HTTPS}; minimum TLS policy \texttt{TLSv1.2\_2021}; ACM certificate attached to the custom domain.
+    \item \textbf{API Gateway:} custom domain with an ACM certificate; TLS~1.2 enforced.
+    \item \textbf{ALB:} HTTPS-only listener, TLS~1.2+ security policy; HTTP redirected to HTTPS.
+    \item \textbf{RDS:} \texttt{rds.force\_ssl~=~1} rejects all non-TLS connections.
+    \item \textbf{AWS SDK calls} (S3, SQS, DynamoDB, Personalize, Secrets~Manager): SDK enforces HTTPS; S3 bucket policies include \texttt{aws:SecureTransport: false} → \texttt{Deny}.
+    \item \textbf{Stripe:} payment requests go to Stripe over HTTPS~(TLS~1.2+). Card data never reaches the platform (Stripe handles it, PCI~DSS~Level~1), which keeps PCI scope minimal.
+\end{itemize}
+
+\FloatBarrier
 
 \section{Growth Scenarios}
 
