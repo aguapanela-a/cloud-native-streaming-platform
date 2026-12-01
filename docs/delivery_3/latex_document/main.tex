@@ -407,12 +407,123 @@ Reports  & 256~MB & $\approx$1~s   & $<$5 / $<$5           & 10  & Stateless; re
 \FloatBarrier
 
 \section{Networking Design}
-sd
+\label{sec:networking}
+
+The network architecture provides secure, low-latency, and highly available connectivity across the three initial Latin American deployment regions---Brazil (\texttt{sa-east-1}, 74\% of load), Colombia (19\%), and Chile (7\%)---while keeping global edge services managed from \texttt{us-east-1} \cite{oschina2026}.
+All compute and database resources are isolated inside regional Amazon Virtual Private Clouds (VPCs) following a defense-in-depth topology.
+
+\subsection{DNS Routing and Global Traffic Management (Route~53)}
+
+\textbf{Amazon Route~53} acts as the authoritative DNS service and entry point for the platform (Figure~\ref{fig:cloud-high-level}):
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Latency-Based and Geolocation Routing:} Public endpoints (\texttt{api.streamingplatform.com} and \texttt{www.streamingplatform.com}) use latency-based routing records pointing to Amazon CloudFront distributions and regional API Gateways, directing subscribers to the lowest-latency regional stack.
+    \item \textbf{Health Checks and DNS Failover:} As specified in Section~\ref{sec:operations} (Table~\ref{tab:health-checks}), Route~53 executes active HTTPS health checks every 30~seconds (failure threshold of 3 consecutive checks) against each region's public health endpoint. In the event of a regional outage, Route~53 automatically updates DNS responses to fail over traffic from Colombia or Chile to the primary Brazil deployment, preserving the 99.99\% availability target.
+\end{itemize}
+
+\subsection{Edge Ingress, Perimeter Defense, and API Gateway}
+
+Incoming client requests traverse a managed edge layer before reaching private compute resources:
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Amazon CloudFront and AWS WAF:} CloudFront terminates TLS~1.2+ connections at the edge and serves static web assets, thumbnails, and HLS/DASH media segments directly from private S3 buckets via Origin Access Control (OAC).
+    \textbf{AWS WAF} (paired with AWS Shield Standard) is attached to both CloudFront and API Gateway to enforce rate-based rules, IP reputation filtering, and protection against OWASP Top~10 exploits (SQL injection, XSS).
+    \item \textbf{Amazon API Gateway (REST API):} Dynamic API requests are routed to a regional REST API Gateway, which validates Cognito JWTs at the edge (Section~\ref{sec:security}) and initiates AWS X-Ray distributed traces (Section~\ref{sec:tracing}).
+    API Gateway forwards authenticated requests to the regional \textbf{Application Load Balancer (ALB)} via a private VPC Link, ensuring the ALB is never directly exposed to arbitrary public internet traffic.
+    \item \textbf{High-Scale Bypass Readiness (20$\times$ Growth):} To prevent API Gateway's regional quota (10{,}000~req/s) from becoming a bottleneck under extreme growth (Section~9), the ALB listener rules and CloudFront behaviors are designed to allow high-volume read paths (\texttt{/catalog/*}, \texttt{/playback/*}) to be routed directly from CloudFront to an internet-facing ALB restricted via custom origin headers and WAF rules.
+\end{itemize}
+
+\subsection{Regional VPC Topology and Subnet Segmentation}
+
+Each deployment region operates an independent VPC with non-overlapping CIDR blocks (\texttt{10.1.0.0/16} for Brazil, \texttt{10.2.0.0/16} for Colombia, and \texttt{10.3.0.0/16} for Chile) to allow future cross-region VPC peering or AWS Transit Gateway interconnection without address conflicts. Each VPC spans at least \textbf{two Availability Zones (AZs)} and is partitioned into three network tiers (Table~\ref{tab:vpc-subnets}).
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Regional VPC subnet architecture (replicated across 2+ Availability Zones per region)}
+\label{tab:vpc-subnets}
+\begin{tabularx}{\textwidth}{|p{3.0cm}|p{2.4cm}|p{3.8cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Subnet Tier}} &
+\textcolor{white}{\textbf{CIDR Mask}} &
+\textcolor{white}{\textbf{Hosted Resources}} &
+\textcolor{white}{\textbf{Routing and Internet Access}} \\
+\hline
+Public Subnets &
+\texttt{/24} per AZ &
+NAT Gateways (1 per AZ), external-facing ingress interfaces (if enabled) &
+Route \texttt{0.0.0.0/0} to the Internet Gateway (IGW). No compute tasks or databases reside here. \\ \hline
+Private Application Subnets &
+\texttt{/20} per AZ &
+ECS Fargate tasks (all 7 services), internal ALB, VPC-attached Lambda functions (Payment, Reports) &
+No direct inbound internet route. Outbound traffic (e.g., Stripe API, Cognito JWKS) routes through the local AZ NAT Gateway. \\ \hline
+Private Data Subnets &
+\texttt{/24} per AZ &
+Amazon RDS PostgreSQL instances (primary and Multi-AZ standby nodes) &
+Completely isolated: no route to IGW or NAT Gateway. Accessible only from Private Application Subnets. \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{High-availability outbound routing:} One NAT Gateway is provisioned per Availability Zone rather than sharing a single gateway across zones.
+This eliminates cross-AZ single points of failure and avoids inter-AZ data transfer charges when Payment Lambda functions invoke the external Stripe API.
+
+\subsection{VPC Endpoints (AWS PrivateLink)}
+
+To keep internal AWS service traffic off the public internet and minimize NAT Gateway data-processing costs, each regional VPC provisions private endpoints:
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Gateway VPC Endpoints (no hourly charge):} Configured for \textbf{Amazon S3} and \textbf{Amazon DynamoDB}. 
+    High-throughput traffic---such as Catalog reading recommendations from DynamoDB, User Behavior writing CSV batches to S3, and Recommendations Loader bulk-loading items---traverses the AWS private backbone directly.
+    \item \textbf{Interface VPC Endpoints (AWS PrivateLink):} Configured for \textbf{Amazon SQS}, \textbf{Amazon ECR} (\texttt{ecr.api}, \texttt{ecr.dkr}), \textbf{AWS Secrets Manager}, \textbf{CloudWatch Logs}, and \textbf{AWS X-Ray}, allowing Fargate tasks and Lambda functions to pull container images, fetch database credentials, enqueue session events, and emit telemetry privately.
+\end{itemize}
+
+\subsection{Network Security Controls (Security Groups and NACLs)}
+
+Network traffic is enforced at both the instance/task level and the subnet level:
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Security Group chaining and least-privilege traffic rules}
+\label{tab:security-groups}
+\begin{tabularx}{\textwidth}{|p{3.2cm}|p{4.8cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Security Group}} &
+\textcolor{white}{\textbf{Allowed Inbound (Source / Port)}} &
+\textcolor{white}{\textbf{Allowed Outbound (Destination / Port)}} \\
+\hline
+\texttt{sg-alb-internal} &
+TCP 443 from API Gateway VPC Link (or CloudFront prefix list) &
+TCP 8080 (container ports) to \texttt{sg-fargate-api}. \\ \hline
+\texttt{sg-fargate-api} &
+TCP 8080 from \texttt{sg-alb-internal} and internal service-to-service calls (Playback $\rightarrow$ Membership / Content) &
+TCP 5432 to owning \texttt{sg-rds-\{service\}}; TCP 443 to VPC Endpoints and NAT Gateway. \\ \hline
+\texttt{sg-batch-workers} &
+None (outbound-only scheduled tasks) &
+TCP 443 to SQS, S3, and DynamoDB VPC Endpoints. \\ \hline
+\texttt{sg-lambda-vpc} &
+None (invoked via AWS Lambda service plane) &
+TCP 5432 to \texttt{sg-rds-payment}; TCP 443 to Stripe (via NAT) and S3/Secrets Manager endpoints. \\ \hline
+\texttt{sg-rds-\{service\}} &
+TCP 5432 strictly from its single owning service's Security Group (enforcing data ownership) &
+None required (stateful return traffic only). \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Service-to-Service Isolation:} Each RDS instance has its own dedicated Security Group (\texttt{sg-rds-user}, \texttt{sg-rds-membership}, \texttt{sg-rds-payment}, \texttt{sg-rds-content}) accepting connections exclusively from its owning microservice's Security Group, enforcing the Delivery~2 data-ownership boundary at the network layer.
+    \item \textbf{Network Access Control Lists (NACLs):} Stateless subnet-level NACLs act as a secondary perimeter: the Data Subnets NACL explicitly denies all traffic outside the Private Application Subnets' CIDR blocks on port~5432 and ephemeral return ports (\texttt{1024--65535}), blocking lateral movement even in the event of a misconfigured Security Group.
+\end{itemize}
 
 \section{Data Infrastructure}
 Each service owns its storage, following the data-ownership rule established in Delivery~2. The platform uses Amazon~RDS for PostgreSQL (relational), Amazon~DynamoDB (recommendations index), Amazon~S3 (object storage), and Amazon~CloudFront (edge cache).
 
 \subsection{Relational Databases (Amazon RDS for PostgreSQL)}
+\label{sec:rds}
 
 Table~\ref{tab:rds-load} shows the peak read/write load per database at the LatAm level and the Brazil region (74\%).
 
