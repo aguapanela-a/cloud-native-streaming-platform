@@ -1,0 +1,118 @@
+\relax 
+\providecommand\babel@aux[2]{}
+\@nameuse{bbl@beforestart}
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\babel@aux{english}{}
+\@writefile{toc}{\contentsline {section}{\numberline {1}Executive Summary}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}System Description}{1}{section.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {3}Prototype Description}{1}{section.3}\protected@file@percent }
+\newlabel{sec:prototype}{{3}{1}{Prototype Description}{section.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Selected Vertical Slice}{1}{subsection.3.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Prototype Architecture}{1}{subsection.3.2}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Prototype architecture: playback session initiation and HLS streaming on AWS.}}{2}{figure.caption.1}\protected@file@percent }
+\providecommand*\caption@xref[2]{\@setref\relax\@undefined{#1}}
+\newlabel{fig:prototype-diagram}{{1}{2}{Prototype architecture: playback session initiation and HLS streaming on AWS}{figure.caption.1}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces AWS services used in the prototype}}{2}{table.caption.2}\protected@file@percent }
+\newlabel{tab:prototype-services}{{1}{2}{AWS services used in the prototype}{table.caption.2}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.3}Request Flow}{2}{subsection.3.3}\protected@file@percent }
+\gdef \LT@i {\LT@entry 
+    {1}{72.55093pt}\LT@entry 
+    {1}{103.44872pt}\LT@entry 
+    {1}{111.98463pt}\LT@entry 
+    {1}{154.66377pt}}
+\@writefile{lot}{\contentsline {table}{\numberline {2}{\ignorespaces Seed users loaded into the \texttt  {memberships} table}}{3}{table.caption.3}\protected@file@percent }
+\newlabel{tab:seed-users}{{2}{3}{Seed users loaded into the \texttt {memberships} table}{table.caption.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.4}Prototype Simplifications vs.\ Reference Architecture}{3}{subsection.3.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {3}{\ignorespaces Prototype simplifications with respect to the Delivery~3 reference architecture}}{3}{table.3}\protected@file@percent }
+\newlabel{tab:simplifications}{{3}{3}{Prototype simplifications with respect to the Delivery~3 reference architecture}{table.3}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.5}Infrastructure as Code and Reproducibility}{4}{subsection.3.5}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {4}{\ignorespaces Folder structure of \texttt  {prototype/}}}{5}{table.caption.4}\protected@file@percent }
+\newlabel{tab:prototype-folders}{{4}{5}{Folder structure of \texttt {prototype/}}{table.caption.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.6}Development and Deployment Process}{5}{subsection.3.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {4}Prototype Evidence}{5}{section.4}\protected@file@percent }
+\newlabel{sec:evidence}{{4}{5}{Prototype Evidence}{section.4}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.1}Local Validation (Floci)}{5}{subsection.4.1}\protected@file@percent }
+\newlabel{lst:floci}{{1}{6}{Output of \texttt {test\_flow.py} against Floci (local)}{lstlisting.1}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {1}{\ignorespaces Output of \texttt  {test\_flow.py} against Floci (local)}}{6}{lstlisting.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.2}AWS Deployment}{6}{subsection.4.2}\protected@file@percent }
+\newlabel{lst:aws}{{2}{6}{Output of \texttt {test\_flow.py} against AWS (\texttt {us-east-2})}{lstlisting.2}{}}
+\@writefile{lol}{\contentsline {lstlisting}{\numberline {2}{\ignorespaces Output of \texttt  {test\_flow.py} against AWS (\texttt  {us-east-2})}}{6}{lstlisting.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.3}Test Steps}{7}{subsection.4.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {5}{\ignorespaces Automated test steps and results}}{7}{table.caption.5}\protected@file@percent }
+\newlabel{tab:test-steps}{{5}{7}{Automated test steps and results}{table.caption.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {4.4}Web Client}{7}{subsection.4.4}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Prototype web client: catalog and video playback.}}{7}{figure.caption.6}\protected@file@percent }
+\newlabel{fig:prototype-ui}{{2}{7}{Prototype web client: catalog and video playback}{figure.caption.6}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {5}Resilience Analysis}{8}{section.5}\protected@file@percent }
+\newlabel{sec:resilience}{{5}{8}{Resilience Analysis}{section.5}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.1}Scenario A -- Instance Failure}{8}{subsection.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.2}Scenario B -- Availability Zone Failure}{9}{subsection.5.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {6}{\ignorespaces Peak-window minimum tasks for static stability with 3 AZs (LatAm total, $\lceil \text  {peak} \times 1.5 \rceil $)}}{10}{table.caption.7}\protected@file@percent }
+\newlabel{tab:static-stability}{{6}{10}{Peak-window minimum tasks for static stability with 3 AZs (LatAm total, $\lceil \text {peak} \times 1.5 \rceil $)}{table.caption.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.3}Scenario C -- Database Unavailability (2--5 minutes)}{10}{subsection.5.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {7}{\ignorespaces Impact per service during a database outage}}{11}{table.caption.8}\protected@file@percent }
+\newlabel{tab:db-impact}{{7}{11}{Impact per service during a database outage}{table.caption.8}{}}
+\gdef \LT@ii {\LT@entry 
+    {1}{72.55093pt}\LT@entry 
+    {1}{109.13918pt}\LT@entry 
+    {1}{140.4374pt}\LT@entry 
+    {1}{123.36555pt}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {5.4}Summary}{12}{subsection.5.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {8}{\ignorespaces Resilience summary}}{12}{table.caption.9}\protected@file@percent }
+\newlabel{tab:resilience-summary}{{8}{12}{Resilience summary}{table.caption.9}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {6}Revised Software Architecture}{12}{section.6}\protected@file@percent }
+\newlabel{sec:revised-sw}{{6}{12}{Revised Software Architecture}{section.6}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.1}Changes Summary}{12}{subsection.6.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {9}{\ignorespaces Software architecture changes since Delivery~2}}{12}{table.9}\protected@file@percent }
+\newlabel{tab:sw-changes}{{9}{12}{Software architecture changes since Delivery~2}{table.9}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.2}Updated Service Definitions}{13}{subsection.6.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.3}Updated Data Ownership}{15}{subsection.6.3}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {10}{\ignorespaces Final data ownership}}{15}{table.caption.10}\protected@file@percent }
+\newlabel{tab:data-ownership}{{10}{15}{Final data ownership}{table.caption.10}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.4}Updated Communication Patterns}{16}{subsection.6.4}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {11}{\ignorespaces Final synchronous and asynchronous interactions (changes only)}}{16}{table.caption.11}\protected@file@percent }
+\newlabel{tab:comm-updated}{{11}{16}{Final synchronous and asynchronous interactions (changes only)}{table.caption.11}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {6.5}New and Updated ADRs}{16}{subsection.6.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {6.5.1}ADR-06: Behavior pipeline with SQS and S3 (supersedes ADR-03)}{16}{subsubsection.6.5.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {6.5.2}ADR-07: Batch recommendations with Personalize and DynamoDB}{17}{subsubsection.6.5.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {6.5.3}ADR-08: Playback owns the active sessions}{17}{subsubsection.6.5.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {6.5.4}ADR-09: A single behavior summary per session}{17}{subsubsection.6.5.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsubsection}{\numberline {6.5.5}ADR-10: Transcoding outside the playback path}{18}{subsubsection.6.5.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {7}Revised Cloud Architecture}{18}{section.7}\protected@file@percent }
+\newlabel{sec:revised-cloud}{{7}{18}{Revised Cloud Architecture}{section.7}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.1}Updated Diagram}{18}{subsection.7.1}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Revised AWS cloud architecture.}}{18}{figure.caption.12}\protected@file@percent }
+\newlabel{fig:cloud-revised}{{3}{18}{Revised AWS cloud architecture}{figure.caption.12}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.2}Changes from Delivery~3}{19}{subsection.7.2}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {12}{\ignorespaces Cloud architecture changes from Delivery~3}}{19}{table.caption.13}\protected@file@percent }
+\newlabel{tab:cloud-changes}{{12}{19}{Cloud architecture changes from Delivery~3}{table.caption.13}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {7.3}Compute, Network and Data Adjustments}{19}{subsection.7.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {8}Final Quantitative Analysis}{20}{section.8}\protected@file@percent }
+\newlabel{sec:quantitative}{{8}{20}{Final Quantitative Analysis}{section.8}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {13}{\ignorespaces Consolidated quantitative analysis (LatAm total)}}{20}{table.caption.14}\protected@file@percent }
+\newlabel{tab:quantitative}{{13}{20}{Consolidated quantitative analysis (LatAm total)}{table.caption.14}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {9}Final Cost Breakdown}{21}{section.9}\protected@file@percent }
+\newlabel{sec:cost}{{9}{21}{Final Cost Breakdown}{section.9}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {14}{\ignorespaces Monthly cost by category (USD)}}{22}{table.caption.15}\protected@file@percent }
+\newlabel{tab:cost-final}{{14}{22}{Monthly cost by category (USD)}{table.caption.15}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {9.1}Cost of the Resilience Improvements}{22}{subsection.9.1}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {15}{\ignorespaces Resilience improvements: cost driver, monthly delta and justification}}{23}{table.caption.16}\protected@file@percent }
+\newlabel{tab:resilience-cost}{{15}{23}{Resilience improvements: cost driver, monthly delta and justification}{table.caption.16}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {9.2}Prototype Cost}{23}{subsection.9.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {10}Lessons Learned}{23}{section.10}\protected@file@percent }
+\newlabel{sec:lessons}{{10}{23}{Lessons Learned}{section.10}{}}
+\bibcite{wmdefinition}{1}
+\bibcite{clickhouse2025}{2}
+\@writefile{toc}{\contentsline {section}{\numberline {11}Conclusions}{24}{section.11}\protected@file@percent }
+\newlabel{sec:conclusions}{{11}{24}{Conclusions}{section.11}{}}
+\bibcite{netflixspikes2024}{3}
+\bibcite{netflixviewingdata}{4}
+\bibcite{pingdom2026}{5}
+\bibcite{oschina2026}{6}
+\bibcite{netflixhistory}{7}
+\bibcite{netflixdatadeluge}{8}
+\bibcite{concurrentstreams}{9}
+\bibcite{businessofapps2026}{10}
+\gdef \@abspage@last{25}

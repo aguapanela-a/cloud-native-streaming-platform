@@ -1,0 +1,926 @@
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage[table,xcdraw]{xcolor}
+\usepackage{tabularx}
+\usepackage{caption}
+\usepackage{booktabs}
+\usepackage[english]{babel}
+\usepackage{setspace}
+\usepackage{geometry}
+\usepackage{float}
+\usepackage[justification=centering]{caption}
+\usepackage{ragged2e}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{colortbl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{positioning, fit, arrows.meta, calc}
+\usepackage{enumitem}
+\usepackage{placeins}
+\usepackage{listings}
+
+% Evidence listings: small monospaced font, line breaking, UTF-8 arrows/dashes mapped
+\lstdefinestyle{evidence}{
+    basicstyle=\ttfamily\scriptsize,
+    breaklines=true,
+    breakatwhitespace=false,
+    columns=fullflexible,
+    keepspaces=true,
+    showstringspaces=false,
+    frame=single,
+    rulecolor=\color{gray!60},
+    backgroundcolor=\color{gray!6},
+    xleftmargin=2pt, xrightmargin=2pt,
+    extendedchars=true,
+    literate={→}{{$\rightarrow$}}1 {—}{{-}}1
+}
+
+
+% APA style formatting
+\geometry{a4paper, margin=1in}
+\setstretch{1.5}
+\captionsetup[table]{labelfont=bf, justification=raggedright, singlelinecheck=false}
+\captionsetup[figure]{font=small, labelfont=bf, justification=raggedright, singlelinecheck=false}
+
+\title{Cloud Native Streaming Platform Netflix-inspired}
+\author{ Santiago Antonio Gualteros Bustos \\ Nicolas Castro Rivera \\ Andrés Julian Vargas Medina \\ Erick Santiago Buitrago Peña   }
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\section{Executive Summary}
+In this delivery was built a prototype of some process of the complete system,
+also are declared the resilience analysis and some revisions. 
+
+\section{System Description}
+
+
+% =====================================================================
+\section{Prototype Description}
+\label{sec:prototype}
+
+\subsection{Selected Vertical Slice}
+
+The prototype implements the \textbf{playback session initiation} flow, the vertical slice suggested for a Netflix-like platform: a customer selects a title, the platform authorizes the playback, and the video is streamed to the browser.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Scope caveat:} the prototype is a reduced version focused only on streaming. Due to time constraints the complete vertical slice was \emph{not} implemented: there is no SQS queue and no User Behavior worker.
+    \item A simpler model was chosen that still demonstrates the critical path: \emph{authorize the playback} and \emph{stream the video}.
+\end{itemize}
+
+\subsection{Prototype Architecture}
+
+Figure~\ref{fig:prototype-diagram} shows the deployed architecture. It uses exactly five AWS services (Table~\ref{tab:prototype-services}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{../diagrams/prototype_diagram.pdf}
+\caption{Prototype architecture: playback session initiation and HLS streaming on AWS.}
+\label{fig:prototype-diagram}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{AWS services used in the prototype}
+\label{tab:prototype-services}
+\begin{tabularx}{\textwidth}{|p{3.6cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Role in the prototype}} \\
+\hline
+Amazon S3 & One private bucket holding the web frontend, 12 thumbnails, and the HLS videos (\texttt{master.m3u8} manifest + 6-second \texttt{.ts} segments). \\ \hline
+Amazon CloudFront & Serves the frontend and streams the video segments (CDN). Origin Access Control (OAC): the bucket is reachable only through CloudFront. \\ \hline
+Amazon API Gateway (HTTP API) & Exposes \texttt{POST /playback} and \texttt{POST /playback/\{sessionId\}/end}, with CORS enabled. \\ \hline
+AWS Lambda (Python~3.12) -- Playback & Validates the membership, enforces the per-plan screen limit, records the session, and returns the manifest URL. \\ \hline
+Amazon DynamoDB & Table \texttt{memberships} (plan, status, allowed screens) and table \texttt{sessions} (active/ended sessions, 24-hour TTL, GSI on \texttt{userId}). \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Request Flow}
+
+\begin{enumerate}[leftmargin=*, label=\arabic*.]
+    \item The user opens the CloudFront URL and receives the page and the thumbnails from S3.
+    \item On click, the browser sends \texttt{POST /playback \{userId, videoId\}} $\rightarrow$ API Gateway $\rightarrow$ Lambda Playback.
+    \item Lambda validates the request: membership not found $\rightarrow$ \texttt{404}; inactive membership $\rightarrow$ \texttt{403}; screen limit already reached $\rightarrow$ \texttt{409}. If everything is valid, it stores the session as \texttt{ACTIVE} and returns \texttt{manifestUrl}.
+    \item The player (\texttt{hls.js}) downloads \texttt{master.m3u8} and the \texttt{.ts} segments from CloudFront (HLS streaming).
+    \item When the player is closed or the video ends, the browser sends \texttt{POST /playback/\{id\}/end} with \texttt{percentWatched}; the session becomes \texttt{ENDED}.
+\end{enumerate}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Seed users loaded into the \texttt{memberships} table}
+\label{tab:seed-users}
+\begin{tabularx}{\textwidth}{|p{3.4cm}|p{2.6cm}|p{2.6cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{userId}} &
+\textcolor{white}{\textbf{Plan}} &
+\textcolor{white}{\textbf{Status}} &
+\textcolor{white}{\textbf{Max screens}} \\
+\hline
+\texttt{user-basic}    & BASIC    & ACTIVE   & 1 \\ \hline
+\texttt{user-standard} & STANDARD & ACTIVE   & 2 \\ \hline
+\texttt{user-inactive} & BASIC    & INACTIVE & 1 \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Prototype Simplifications vs.\ Reference Architecture}
+
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{longtable}{|p{2.1cm}|p{3.2cm}|p{3.5cm}|p{5.0cm}|}
+\caption{Prototype simplifications with respect to the Delivery~3 reference architecture}
+\label{tab:simplifications} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Component}} &
+\textcolor{white}{\textbf{Prototype}} &
+\textcolor{white}{\textbf{Reference architecture (Delivery~3)}} &
+\textcolor{white}{\textbf{Reason}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Component}} &
+\textcolor{white}{\textbf{Prototype}} &
+\textcolor{white}{\textbf{Reference architecture (Delivery~3)}} &
+\textcolor{white}{\textbf{Reason}} \\ \hline
+\endhead
+Playback & AWS Lambda & ECS Fargate (Delivery~3, Compute Design) & Lambda is simpler to deploy for a prototype. In production Playback receives a constant, high request rate ($\approx$2{,}370~req/s normal, $\approx$7{,}070~req/s peak in LatAm), where Fargate is more cost- and latency-efficient. The prototype reflects this: Playback is invoked on every play click and every session end. \\ \hline
+Membership & DynamoDB table \texttt{memberships} read directly by Lambda & Membership Management on Fargate + RDS PostgreSQL (Multi-AZ) & Minimal representation of membership validation; it would not be used this way in production. \\ \hline
+Transcoding & Videos converted manually to HLS with ffmpeg (H.264/AAC encoding, transcoding to 720p, 6-second segmentation) & AWS Elemental MediaConvert, triggered by Content Management & The prototype has no ingestion pipeline; in the real architecture this step is done by a managed service. \\ \hline
+Object storage & S3 & S3 (\texttt{media-streaming}, \texttt{media-images}, \texttt{frontend-static}) & Same as the design (single bucket instead of three). \\ \hline
+CDN and frontend hosting & CloudFront + OAC & CloudFront + OAC & Same as the design. \\ \hline
+Entry point & API Gateway HTTP API & API Gateway REST API (Cognito authorizer, X-Ray) & Same pattern: API Gateway is the entry point that absorbs growth in the full design. The HTTP API variant is cheaper and simpler; the REST API is kept in production for X-Ray tracing. \\ \hline
+Session state & DynamoDB table \texttt{sessions} & Not defined (Playback was stateless) & The prototype revealed that Playback must store active sessions to enforce the per-plan screen limit (Section~\ref{sec:revised-sw}). \\ \hline
+Out of scope & --- & SQS + User Behavior worker, Cognito, CloudFront signed cookies, multiple qualities (ABR), DRM & Time constraints. A test \texttt{userId} replaces the Cognito identity. \\ \hline
+\end{longtable}
+\normalsize
+
+\subsection{Infrastructure as Code and Reproducibility}
+
+The whole prototype is reproducible from the repository with three scripts and one CloudFormation template.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{\texttt{prototype/infrastructure/template.yaml}} (AWS CloudFormation): all resources --- bucket, distribution + OAC, bucket policy, two DynamoDB tables, least-privilege IAM role, Lambda function, HTTP API, routes and invoke permissions.
+    \item \textbf{\texttt{prototype/setup.sh}}: packages the Lambda (\texttt{aws cloudformation package}), deploys the stack, generates \texttt{client/web/config.js} with the API URL, uploads the frontend, thumbnails and HLS files with the correct content types (\texttt{application/vnd.apple.mpegurl}, \texttt{video/mp2t}, \texttt{image/jpeg}), and seeds the memberships. \textbf{\texttt{prototype/teardown.sh}} deletes everything.
+    \item \textbf{\texttt{prototype/media/prepare\_media.sh}}: ffmpeg encoding/transcoding to HLS and thumbnail extraction.
+    \item \textbf{\texttt{prototype/client/test\_flow.py}}: automated 6-step test (Section~\ref{sec:evidence}).
+    \item Videos are not versioned; the prototype uses short CC-BY films from the Blender Foundation.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Folder structure of \texttt{prototype/}}
+\label{tab:prototype-folders}
+\begin{tabularx}{\textwidth}{|p{5.2cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Path}} &
+\textcolor{white}{\textbf{Content}} \\
+\hline
+\texttt{infrastructure/template.yaml} & CloudFormation template (all AWS resources). \\ \hline
+\texttt{src/playback/handler.py} & Lambda Playback (start and end session). \\ \hline
+\texttt{client/web/} & Web client: \texttt{index.html}, \texttt{app.js} (hls.js player), \texttt{styles.css}, \texttt{catalog.json}; \texttt{config.js} is generated by \texttt{setup.sh}. \\ \hline
+\texttt{client/test\_flow.py} & Automated end-to-end test. \\ \hline
+\texttt{media/prepare\_media.sh} & ffmpeg script. \texttt{media/source/} and \texttt{media/hls/} are not versioned; \texttt{media/thumbnails/} holds the images. \\ \hline
+\texttt{seed/memberships.json} & Seed users (Table~\ref{tab:seed-users}). \\ \hline
+\texttt{setup.sh}, \texttt{teardown.sh}, \texttt{README.md} & Deploy, delete, and step-by-step instructions. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Development and Deployment Process}
+
+\textbf{Stage 1 --- Local, with Floci (AWS emulator in Docker).}
+\begin{itemize}[leftmargin=*]
+    \item Same template and same scripts, pointed at \texttt{localhost:4566} through \texttt{AWS\_ENDPOINT\_URL}; zero cost.
+    \item Finding: Floci exposes HTTP APIs at \texttt{http://\{apiId\}.execute-api.localhost.floci.io:4566}; the scripts switch to this URL automatically in local mode.
+    \item Finding: the emulated CloudFront distribution is not reachable from the browser, so step~2 of the test is skipped locally.
+\end{itemize}
+
+\textbf{Stage 2 --- Real AWS, with a free-plan account.}
+\begin{itemize}[leftmargin=*]
+    \item Credits: USD~100 on sign-up + USD~20 for creating a budget = USD~120, valid for 6~months.
+    \item Steps: a USD~10 budget alert, an IAM user for the CLI, and the region configuration.
+    \item Finding: new accounts are created as a \emph{project} pinned to a home region (\texttt{us-east-2}) through an AWS-managed Service Control Policy (SCP). The first deployment in \texttt{us-east-1} failed with \texttt{explicit deny in a service control policy}.
+    \item The stack was deployed in \texttt{us-east-2}; the template does not depend on the region. CloudFront took several minutes to be created.
+\end{itemize}
+
+% =====================================================================
+\section{Prototype Evidence}
+\label{sec:evidence}
+
+\subsection{Local Validation (Floci)}
+
+Listing~\ref{lst:floci} shows the test run against Floci. Steps~1, 3, 4, 5 and 6 pass; step~2 is skipped because the emulated CloudFront distribution is not reachable locally.
+
+\lstinputlisting[style=evidence, caption={Output of \texttt{test\_flow.py} against Floci (local)}, label={lst:floci}]{../evidence/test_flow_floci.txt}
+
+\subsection{AWS Deployment}
+
+Listing~\ref{lst:aws} shows the same test against the stack deployed in \texttt{us-east-2}. All six steps pass, including step~2: the HLS manifest is served by CloudFront (status~200, body starts with \texttt{\#EXTM3U}).
+
+\lstinputlisting[style=evidence, caption={Output of \texttt{test\_flow.py} against AWS (\texttt{us-east-2})}, label={lst:aws}]{../evidence/test_flow_aws.txt}
+
+\subsection{Test Steps}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Automated test steps and results}
+\label{tab:test-steps}
+\begin{tabularx}{\textwidth}{|c|X|p{4.6cm}|p{1.6cm}|p{1.6cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{\#}} &
+\textcolor{white}{\textbf{Action}} &
+\textcolor{white}{\textbf{Expected result}} &
+\textcolor{white}{\textbf{Floci}} &
+\textcolor{white}{\textbf{AWS}} \\
+\hline
+1 & \texttt{user-standard} starts \texttt{video01} & \texttt{200} + \texttt{sessionId} + \texttt{manifestUrl} & PASS & PASS \\ \hline
+2 & GET of the manifest through CloudFront & \texttt{200} and \texttt{\#EXTM3U} & Skipped & PASS \\ \hline
+3 & \texttt{user-basic} opens a second session & \texttt{409} ``Screen limit reached (1/1)'' & PASS & PASS \\ \hline
+4 & \texttt{user-inactive} starts a video & \texttt{403} ``Inactive membership'' & PASS & PASS \\ \hline
+5 & End the session of step~1 with 80\% watched & \texttt{200}, status \texttt{ENDED} & PASS & PASS \\ \hline
+6 & Read the session in DynamoDB & \texttt{status=ENDED}, \texttt{percentWatched=80} & PASS & PASS \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Web Client}
+
+Figure~\ref{fig:prototype-ui} shows the web client running on AWS: the catalog of titles and the HLS player streaming a video through CloudFront.
+
+\begin{figure}[H]
+\centering
+% TODO: add ../figures/prototype.png (screenshot of the catalog and the player)
+\IfFileExists{../figures/prototype.png}{%
+  \includegraphics[width=\linewidth]{../figures/prototype.png}%
+}{%
+  \fbox{\parbox[c][4cm][c]{0.9\linewidth}{\centering\textbf{[TO COMPLETE]} Screenshot \texttt{../figures/prototype.png}}}%
+}
+\caption{Prototype web client: catalog and video playback.}
+\label{fig:prototype-ui}
+\end{figure}
+
+% TODO (optional evidence): add screenshots and reference them here, e.g.
+%   - Browser DevTools > Network tab showing master.m3u8 and segmentNNN.ts served by CloudFront
+%   - CloudFormation > streamflix-proto > Resources tab
+%   - DynamoDB > streamflix-proto-sessions > Explore items (ACTIVE / ENDED sessions)
+% \begin{figure}[H]
+% \centering
+% \includegraphics[width=\linewidth]{../figures/network_tab.png}
+% \caption{HLS segments downloaded from CloudFront (browser Network tab).}
+% \label{fig:network-tab}
+% \end{figure}
+
+\FloatBarrier
+
+% =====================================================================
+\section{Resilience Analysis}
+\label{sec:resilience}
+
+The analysis covers the \textbf{complete architecture of Delivery~3}, not the prototype. Relevant Delivery~3 parameters:
+
+\begin{itemize}[leftmargin=*]
+    \item Each regional VPC spans \textbf{at least two Availability Zones}; minimum 2~tasks per service per region (one per AZ); one NAT Gateway per AZ.
+    \item ALB health check: \texttt{GET /health/ready}, interval 15~s, unhealthy threshold 3 $\rightarrow$ target removed after $\approx$45~s; deregistration delay 30~s.
+    \item ECS container health check: \texttt{GET /health/live}, interval 30~s, 3 retries, start period 60~s.
+    \item RDS PostgreSQL Multi-AZ in every region, automatic failover $\approx$1--2~min; Membership has one read replica in Brazil.
+    \item Availability target 99.99\% $\Rightarrow$ at most $43{,}200 \times 0.0001 \approx 4.3$~min of downtime per 30-day month (Delivery~1, RNF-16).
+\end{itemize}
+
+\subsection{Scenario A -- Instance Failure}
+
+A single Fargate task of a critical service (Catalog or Playback) crashes or hangs.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Detection:} ALB target-group health check fails 3 consecutive times $\rightarrow$ $\approx$45~s (15~s $\times$ 3). If the process hangs but responds to nothing, the ECS container check (\texttt{/health/live}, 30~s $\times$ 3 retries) also marks it unhealthy in $\approx$90~s. A task that exits is detected immediately by ECS (task state change).
+    \item \textbf{Failover:} the ALB stops routing to the task; the remaining tasks absorb the load. At peak Catalog has 145 tasks, so one task is $<$1\% of capacity ($40{,}400 / (144 \times 400) \approx 70.1\%$ utilization, still at the 70\% target). Worst case is a small region at minimum size: Chile Playback runs 2 tasks at normal load ($\approx$166~req/s); one task (200~req/s) absorbs it at $\approx$83\%.
+    \item \textbf{Recovery:} ECS replaces the task to keep the desired count; Fargate start-up is $\approx$1--2~min. Total time to full capacity $\approx$2--3~min.
+    \item \textbf{Data loss:} none. Services are stateless; state lives in RDS, DynamoDB and S3. Only in-flight requests on that task fail; the client retries.
+    \item \textbf{User impact:} isolated errors for requests routed to the failed task during the detection window ($\approx$1/145 of Catalog requests for up to $\approx$45~s). Videos already playing are not affected: segments come from CloudFront.
+    \item \textbf{Lambda (Payment, Reports):} a failed execution environment is replaced transparently. Asynchronous invocations are retried by AWS; synchronous invocations (API Gateway) fail once and the client retries (Payment uses an idempotency key, so a retry never charges twice).
+\end{itemize}
+
+\noindent\textbf{Proposed improvements:}
+\begin{itemize}[leftmargin=*]
+    \item Tighten the ALB health check for Catalog and Playback to interval 10~s, unhealthy threshold 2 ($\approx$20~s detection).
+    \item Client-side retry with exponential backoff and jitter on idempotent \texttt{GET} calls; ALB returns \texttt{502/503} quickly so the retry lands on a healthy task.
+\end{itemize}
+
+\noindent\textbf{Cost/SLA justification:} both changes are configuration only (no extra resources). Halving the detection window halves the error budget consumed per task failure; with hundreds of tasks at peak, task failures are routine events and must not consume the 4.3-minute budget.
+
+\subsection{Scenario B -- Availability Zone Failure}
+
+One AZ of the Brazil region becomes unavailable (compute, NAT Gateway and the RDS instances placed there).
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Detection:} ALB health checks fail for every target in the AZ ($\approx$45~s); \texttt{HealthyHostCount} and RDS failover alarms fire (Delivery~3, Table of CloudWatch alarms).
+    \item \textbf{Failover (automatic):}
+    \begin{itemize}
+        \item The ALB stops routing to the failed AZ.
+        \item ECS relaunches the lost tasks in the healthy AZs to restore the desired count.
+        \item RDS Multi-AZ promotes the standby when the primary was in the failed AZ ($\approx$60--120~s); the DNS endpoint is updated to the new primary.
+        \item DynamoDB, S3, SQS, CloudFront and Lambda are regional or multi-AZ services and are not affected. Tasks in the healthy AZs use their own NAT Gateway (one per AZ), so outbound traffic (Stripe, Cognito JWKS) continues.
+    \end{itemize}
+    \item \textbf{Degraded capacity:} the fraction of tasks in the failed AZ is lost until auto-scaling replaces it ($\approx$2--5~min): \textbf{50\% with 2 AZs}, $\approx$\textbf{33\% with 3 AZs}. At peak, Catalog drops from 145 to $\approx$72 tasks with 2 AZs ($\approx$138\% of per-task capacity) or to $\approx$97 tasks with 3 AZs ($\approx$104\%).
+    \item \textbf{Recovery:} scale-out cooldown 60~s + Fargate start-up $\approx$1--2~min per wave; full capacity in $\approx$2--5~min. When the AZ returns, ECS rebalances tasks; the old primary rejoins as the new standby.
+    \item \textbf{Data loss (RPO):} 0 for committed RDS transactions (synchronous replication to the standby) and for DynamoDB and S3 (multi-AZ by design). Uncommitted transactions are rolled back.
+    \item \textbf{Split-brain:} not applicable to RDS Multi-AZ. There is a single writable primary; the standby is not readable or writable until promoted. AWS manages the failover: the standby is promoted only after the old primary stops serving, and then the endpoint DNS points to it. Clients only reach the database through that endpoint, so two primaries can never accept writes at the same time.
+    \item \textbf{User impact:} higher latency and some \texttt{5xx} errors for 1--5~min; requests to services whose primary was in the failed AZ fail during the 60--120~s failover. Streaming continues from the CloudFront edge.
+\end{itemize}
+
+\noindent\textbf{Proposed improvements:}
+\begin{itemize}[leftmargin=*]
+    \item Use \textbf{3 AZs instead of 2} in each region (the lost fraction drops from 50\% to $\approx$33\%).
+    \item \textbf{Static stability:} during the 5-hour peak window, raise the minimum task count so that 2 AZs alone carry the peak (Table~\ref{tab:static-stability}). Delivery~3 already pre-scales 30~min before the peak window; only the target value changes.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Peak-window minimum tasks for static stability with 3 AZs (LatAm total, $\lceil \text{peak} \times 1.5 \rceil$)}
+\label{tab:static-stability}
+\begin{tabularx}{\textwidth}{|X|c|c|c|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Peak (Delivery~3)}} &
+\textcolor{white}{\textbf{Peak-window minimum}} &
+\textcolor{white}{\textbf{Tasks left after losing 1 AZ}} \\
+\hline
+Catalog               & 145 & 218 & 145 \\ \hline
+Content Management    & 174 & 261 & 174 \\ \hline
+Playback              &  51 &  77 &  51 \\ \hline
+Membership Management &  34 &  51 &  34 \\ \hline
+User Management       &  15 &  23 &  15 \\ \hline
+\textbf{Total}        & \textbf{419} & \textbf{630} & \textbf{419} \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Cost/SLA justification:} the third AZ adds one NAT Gateway and one set of subnets per region; the extra $\approx$211 tasks are paid only during the peak window. Without it, an AZ failure at peak overloads the remaining tasks for 2--5~min, which alone can exceed the 4.3-minute monthly budget. Cost figures are in Section~\ref{sec:cost}.
+
+\subsection{Scenario C -- Database Unavailability (2--5 minutes)}
+
+The RDS primary of Membership Management (or of another service) is unavailable for 2--5~minutes.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Detection:} 500~ms timeouts on synchronous calls (Delivery~2), connection errors in the service, \texttt{/health/ready} failures, and CloudWatch alarms (RDS failover event, API errors $>$1\%, API latency p95 $>$500~ms). \texttt{/health/live} does not check the database, so ECS does not kill the tasks.
+    \item \textbf{Failover:} if the cause is a primary failure, RDS Multi-AZ fails over in $\approx$60--120~s. Open connections are dropped; connection pools reconnect to the new primary through the same endpoint (DNS change).
+    \item \textbf{In-flight transactions:} uncommitted transactions are rolled back; committed transactions are not lost (RPO~0).
+    \item \textbf{Recovery:} automatic after failover. If the outage is not a primary failure (e.g., storage or a bad change), recovery is a point-in-time restore (RPO $\approx$5~min, RTO $<$1~h, Delivery~3 Backup Strategy).
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Impact per service during a database outage}
+\label{tab:db-impact}
+\begin{tabularx}{\textwidth}{|p{3.4cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Behavior}} \\
+\hline
+Membership Management & Cannot validate memberships $\rightarrow$ Playback rejects new sessions. In Brazil, validation reads served by the read replica can continue while the primary fails over; Colombia and Chile have no replica. \\ \hline
+Playback & New playbacks fail; \textbf{playbacks in progress continue} (segments come from CloudFront). \\ \hline
+Payment & Writes rejected. The \texttt{pending} row is inserted before calling Stripe (Delivery~2), so no customer is charged without a record; the client retries with the same idempotency key. \\ \hline
+User Management & Profile writes rejected; the client retries. Login still works (Cognito). \\ \hline
+Catalog & Keeps working: reads recommendations from DynamoDB and metadata from the in-memory cache of Content Management (refreshed every 5~min). \\ \hline
+Reports & Unaffected (reads pre-generated reports from S3). \\ \hline
+\end{tabularx}
+\end{table}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Data loss:} none for committed data (RPO~0 with Multi-AZ).
+    \item \textbf{User impact:} customers cannot start new videos or pay for 1--5~min; browsing and current playbacks are not affected. A single 5-minute Membership outage exceeds the 4.3-minute monthly budget.
+\end{itemize}
+
+\noindent\textbf{Proposed improvements:}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{RDS Proxy} in front of Membership, User Management and Payment: keeps the client connections open during failover and reconnects to the new primary, shortening the visible outage and protecting the database from reconnection storms.
+    \item \textbf{Aurora PostgreSQL for Membership Management:} 99.99\% Multi-AZ SLA (vs.\ 99.95\% for RDS) and faster failover, because readers share the cluster storage volume and one of them is promoted directly.
+    \item \textbf{Membership validation cache in Playback} with a grace period of $\approx$5~min: a customer validated recently can start a new session while the database is unavailable. Trade-off: a cancellation can take up to the grace period to take effect.
+\end{itemize}
+
+\noindent\textbf{Cost/SLA justification:} Membership gates every playback start; RDS Multi-AZ alone allows $\approx$21.6~min/month of downtime (99.95\%), five times the 4.3-minute budget. Aurora closes the SLA gap only for the service that needs it; RDS Proxy and the cache are cheap compared with the cost of failing every playback start. Cost figures are in Section~\ref{sec:cost}.
+
+\subsection{Summary}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.35}
+\caption{Resilience summary}
+\label{tab:resilience-summary}
+\begin{tabularx}{\textwidth}{|p{2.1cm}|p{2.6cm}|p{2.0cm}|p{1.3cm}|X|p{2.9cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Scenario}} &
+\textcolor{white}{\textbf{Detection}} &
+\textcolor{white}{\textbf{Recovery time}} &
+\textcolor{white}{\textbf{RPO}} &
+\textcolor{white}{\textbf{User impact}} &
+\textcolor{white}{\textbf{Improvement}} \\
+\hline
+A -- Instance failure & ALB health check $\approx$45~s; ECS task state & 2--3~min (task replacement) & 0 & Isolated errors on $<$1\% of requests for $\approx$45~s & Health check 10~s $\times$ 2; client retries \\ \hline
+B -- AZ failure & ALB health checks $\approx$45~s; RDS failover event & RDS 60--120~s; full capacity 2--5~min & 0 & Higher latency and some 5xx for 1--5~min; streaming continues & 3 AZs; static stability in peak window \\ \hline
+C -- Database unavailable & 500~ms timeouts; \texttt{/health/ready}; alarms & 60--120~s (failover); up to 5~min & 0 (committed) & No new playbacks or payments for 1--5~min; browsing works & RDS Proxy; Aurora for Membership; membership cache \\ \hline
+\end{tabularx}
+\end{table}
+
+\FloatBarrier
+
+% =====================================================================
+\section{Revised Software Architecture}
+\label{sec:revised-sw}
+
+\subsection{Changes Summary}
+
+Table~\ref{tab:sw-changes} compares the final design with Delivery~2. Changes already described in Delivery~3 are marked \emph{(D3)}; changes that arise in this delivery are marked \textbf{(new in D4)}.
+
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{longtable}{|p{2.1cm}|p{3.4cm}|p{4.5cm}|p{3.9cm}|}
+\caption{Software architecture changes since Delivery~2}
+\label{tab:sw-changes} \\
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Area}} &
+\textcolor{white}{\textbf{Delivery~2}} &
+\textcolor{white}{\textbf{Final}} &
+\textcolor{white}{\textbf{Reason}} \\ \hline
+\endfirsthead
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Area}} &
+\textcolor{white}{\textbf{Delivery~2}} &
+\textcolor{white}{\textbf{Final}} &
+\textcolor{white}{\textbf{Reason}} \\ \hline
+\endhead
+Behavior events \emph{(D3)} & Event Broker (4 topics) + User Behavior with key-value NoSQL store & Playback publishes \textbf{one summary} at the end of each session to SQS Standard; User Behavior (Fargate, every 6~h via EventBridge Scheduler) filters ($<$25\% watched), aggregates and writes CSV to S3 (90-day lifecycle). The behavior NoSQL store is removed. & The only consumer is the recommendation training; a queue + files is enough and avoids $\approx$94~M writes/day to a database. \\ \hline
+Recommendation Engine \emph{(D3)} & External engine called in real time by Catalog & Amazon Personalize in batch: FULL import + monthly FULL training + batch inference, orchestrated with Step Functions. & Real-time recommendations $\approx$USD~1.6~M/month vs.\ $\approx$USD~8{,}800/month in batch. \\ \hline
+Catalog \emph{(D3)} & Calls the Recommendation Engine and Content Management synchronously & Reads precomputed IDs from DynamoDB (\texttt{USER\#id} $\rightarrow$ $\approx$25 IDs), loaded monthly by the Fargate Recommendations Loader; requests metadata from Content Management. & Removes a synchronous dependency on the engine from the highest-traffic path. \\ \hline
+Playback \textbf{(new in D4)} & Stateless; no persistent data & Owns an \textbf{active-session store} (DynamoDB) to enforce the per-plan screen limit. Two calls: \texttt{POST /playback} (start) and \texttt{POST /playback/\{id\}/end}. & Discovered in the prototype: the screen limit cannot be enforced without knowing the active sessions. \\ \hline
+Streaming \textbf{(correction in D4)} & External Streaming component in the playback path & MediaConvert is an \textbf{offline ingestion step} (Content Management $\rightarrow$ MediaConvert $\rightarrow$ S3). Playback authorizes and returns the manifest URL; the player downloads segments from CloudFront. & Delivery~3 placed MediaConvert in the delivery path; transcoding happens once per title, not per playback. \\ \hline
+Reports \emph{(D3, clarified in D4)} & Reports requests input from Content Management through a queue & Athena queries a weekly RDS export to S3 (Parquet), not RDS directly. The \texttt{reports.data-requests} queue is removed. & Analytical queries never touch the operational database. Delivery~3's Reports subsection still said ``Athena queries RDS''; this is the corrected statement. \\ \hline
+\end{longtable}
+\normalsize
+
+\subsection{Updated Service Definitions}
+
+Only services that changed are listed.
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Playback Service}\\
+    \textbf{Does:} validates membership and content availability, enforces the per-plan screen limit, records active sessions, returns the manifest URL and CloudFront signed cookies, and publishes one behavior summary when the session ends.\\
+    \textbf{Does not:} deliver video segments or transcode content.
+
+    \item \textbf{User Behavior Service}\\
+    \textbf{Does:} runs as a scheduled batch worker; drains the SQS queue, discards sessions with $<$25\% watched, aggregates user--title interactions and writes Personalize-format CSV files to S3.\\
+    \textbf{Does not:} expose an online behavior history or store events in a database.
+
+    \item \textbf{Recommendation Engine (Amazon Personalize, batch)}\\
+    \textbf{Does:} trains monthly on the interactions in S3 and produces batch recommendations for every user.\\
+    \textbf{Does not:} answer real-time recommendation requests.
+
+    \item \textbf{Recommendations Loader (new worker)}\\
+    \textbf{Does:} loads the batch inference output from S3 into DynamoDB once per month.\\
+    \textbf{Does not:} compute recommendations.
+
+    \item \textbf{Catalog Service}\\
+    \textbf{Does:} composes the personalized catalog from precomputed IDs (DynamoDB) and metadata (Content Management); falls back to a trending list.\\
+    \textbf{Does not:} call the Recommendation Engine.
+
+    \item \textbf{Content Management}\\
+    \textbf{Does:} additionally starts the MediaConvert job when a new original is uploaded and records the resulting HLS/DASH references.
+
+    \item \textbf{Reports Service}\\
+    \textbf{Does:} serves reports generated weekly by Athena from the RDS export in S3.
+
+    \item \textbf{Event Broker:} removed; replaced by one SQS queue per region (asynchronous behavior) and EventBridge Scheduler (scheduled jobs).
+\end{itemize}
+
+\subsection{Updated Data Ownership}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Final data ownership}
+\label{tab:data-ownership}
+\begin{tabularx}{\textwidth}{|p{3.4cm}|p{4.2cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Service}} &
+\textcolor{white}{\textbf{Store}} &
+\textcolor{white}{\textbf{Data}} \\
+\hline
+User Management & RDS PostgreSQL & Customer profile and account status. \\ \hline
+Membership Management & RDS PostgreSQL (Aurora proposed) & Plans, memberships, history, allowed screens per plan. \\ \hline
+Payment & RDS PostgreSQL & Transaction ledger. \\ \hline
+Content Management & RDS PostgreSQL + S3 (\texttt{media-source}, \texttt{media-streaming}, \texttt{media-images}) & Metadata, media references, originals and HLS/DASH outputs. \\ \hline
+Playback \textbf{(new)} & DynamoDB \texttt{playback-sessions} & Active and ended sessions (TTL 24~h). \\ \hline
+User Behavior & SQS (transit) + S3 \texttt{behavior-data} & Session summaries in transit; aggregated interactions (90 days). \\ \hline
+Recommendation Engine & Personalize dataset group + S3 \texttt{recommendations} & Model, batch input and output. \\ \hline
+Catalog & DynamoDB \texttt{recommendations} (read-only; written by the Loader) & $\approx$25 recommended IDs per user. \\ \hline
+Reports & S3 \texttt{reports} & Weekly RDS export (Parquet) and generated reports. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Updated Communication Patterns}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Final synchronous and asynchronous interactions (changes only)}
+\label{tab:comm-updated}
+\begin{tabularx}{\textwidth}{|p{2.6cm}|p{3.2cm}|X|p{2.4cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Caller / producer}} &
+\textcolor{white}{\textbf{Callee / channel}} &
+\textcolor{white}{\textbf{Operation}} &
+\textcolor{white}{\textbf{Pattern}} \\
+\hline
+Client & Playback & \texttt{POST /playback} (start) and \texttt{POST /playback/\{id\}/end} & REST / 500~ms \\ \hline
+Playback & DynamoDB sessions & Count active sessions, create and close a session & SDK, synchronous \\ \hline
+Playback & SQS \texttt{behavior-events} & One session summary at session end & Async, at-least-once \\ \hline
+Client player & CloudFront & Manifest and segments (HLS), signed cookies & HTTPS, cached \\ \hline
+Catalog & DynamoDB recommendations & \texttt{GetItem} by customer & SDK, synchronous \\ \hline
+EventBridge Scheduler & User Behavior; Step Functions & Every 6~h; monthly recommendations; weekly reports & Scheduled \\ \hline
+Content Management & MediaConvert & Transcoding job on upload (offline) & Async job \\ \hline
+\textit{Removed} & Event Broker topics; Catalog $\rightarrow$ Recommendation Engine; Reports queue & --- & --- \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{New and Updated ADRs}
+
+Delivery~2 ended at ADR-05. The following ADRs continue the numbering, using the Delivery~2 format.
+
+\subsubsection{ADR-06: Behavior pipeline with SQS and S3 (supersedes ADR-03)}
+\textbf{Decision:} Replace the Event Broker and the key-value behavior store with an SQS Standard queue per region and a scheduled worker that writes aggregated CSV files to S3.
+
+\textbf{Context:} $\approx$94~M behavior events per day in LatAm; the only consumer is the monthly recommendation training, which reads files from S3.
+
+\textbf{Alternatives considered:} Event Broker + NoSQL (ADR-03); Kinesis Data Streams; writing events directly to S3.
+
+\textbf{Rationale:} SQS absorbs peaks without capacity configuration; S3 is the native input of Personalize; no database has to sustain the write volume.
+
+\textbf{Trade-offs:} No online per-customer behavior history; data is available to training with up to 6~h of delay. SQS limits $\approx$120{,}000 in-flight messages per queue, so the worker processes blocks of $\approx$100{,}000.
+
+\textbf{Consequences:} ADR-03 is superseded. \texttt{GET /customers/:id/behavior} is removed. User Behavior deletes messages only after the S3 write confirms.
+
+\subsubsection{ADR-07: Batch recommendations with Personalize and DynamoDB}
+\textbf{Decision:} Generate recommendations monthly with Amazon Personalize batch inference and serve them from DynamoDB precomputed lists.
+
+\textbf{Context:} Recommendations are requested on most catalog views; real-time inference would cost $\approx$USD~1.6~M/month vs.\ $\approx$USD~8{,}800/month in batch. Personalize limits training data to 3{,}000~M interactions.
+
+\textbf{Alternatives considered:} Personalize real-time campaigns; a self-hosted model.
+
+\textbf{Rationale:} A monthly list per user meets RF-08 at a fraction of the cost; a DynamoDB \texttt{GetItem} keeps the catalog within its p95 target.
+
+\textbf{Trade-offs:} Recommendations are up to one month old; new users get the trending fallback.
+
+\textbf{Consequences:} Step Functions orchestrates import $\rightarrow$ training $\rightarrow$ batch inference $\rightarrow$ Loader; Catalog no longer depends on the engine at request time.
+
+\subsubsection{ADR-08: Playback owns the active sessions}
+\textbf{Decision:} Playback owns a DynamoDB table of active sessions and enforces the per-plan screen limit.
+
+\textbf{Context:} Plans define simultaneous screens. Delivery~2 defined Playback as stateless, so the limit could not be enforced. The prototype showed that the check needs the user's active sessions.
+
+\textbf{Alternatives considered:} Store sessions in Membership Management (RDS); keep a counter in an in-memory cache.
+
+\textbf{Rationale:} Session data is short-lived, keyed by user, and written on every start and end; DynamoDB with TTL fits this pattern, and keeping it inside Playback avoids adding write load to the Membership database.
+
+\textbf{Trade-offs:} Playback is no longer stateless at the data level (tasks stay stateless). The prototype counts active sessions with a GSI query and then inserts; two simultaneous starts can both pass. Production must use a conditional write (e.g., a per-user counter item updated with a condition).
+
+\textbf{Consequences:} Two-call flow (start/end); sessions never ended expire by TTL (24~h) and count against the limit until then, so the player should also send heartbeats in production.
+
+\subsubsection{ADR-09: A single behavior summary per session}
+\textbf{Decision:} Playback publishes one summary event at the end of each session (\texttt{customerId}, \texttt{contentId}, \% watched, completed/abandoned, timestamp), not one event per user action.
+
+\textbf{Context:} Delivery~2 published start, pause, resume, progress, completion and abandonment events. Training only needs the final outcome of each session.
+
+\textbf{Alternatives considered:} Per-action events (Delivery~2); periodic progress events.
+
+\textbf{Rationale:} One $\approx$200-byte message per session reduces queue volume and worker time.
+
+\textbf{Trade-offs:} Detailed in-session behavior (pauses, seeks) is not captured; a session whose end call is lost produces no event.
+
+\textbf{Consequences:} The end call (\texttt{POST /playback/\{id\}/end}) both closes the session and produces the summary.
+
+\subsubsection{ADR-10: Transcoding outside the playback path}
+\textbf{Decision:} MediaConvert runs once per title during ingestion; playback only authorizes and returns the manifest URL, and segments are delivered by CloudFront from S3 with signed cookies.
+
+\textbf{Context:} Delivery~3 placed MediaConvert in the playback flow. The prototype showed that streaming needs only static HLS files behind a CDN.
+
+\textbf{Alternatives considered:} Just-in-time packaging per request (e.g., AWS Elemental MediaPackage).
+
+\textbf{Rationale:} Pre-transcoded, immutable segments are cached at the edge with a 1-year TTL; no per-playback compute is needed.
+
+\textbf{Trade-offs:} Storage for every rendition of every title.
+
+\textbf{Consequences:} Content Management owns the ingestion workflow (upload $\rightarrow$ MediaConvert $\rightarrow$ \texttt{media-streaming} $\rightarrow$ \texttt{PUBLISHED}).
+
+\FloatBarrier
+
+% =====================================================================
+\section{Revised Cloud Architecture}
+\label{sec:revised-cloud}
+
+\subsection{Updated Diagram}
+
+\begin{figure}[H]
+\centering
+% TODO: diagram to be updated by the team (../diagrams/cloud_architecture_revised.pdf)
+\IfFileExists{../diagrams/cloud_architecture_revised.pdf}{%
+  \includegraphics[width=\linewidth]{../diagrams/cloud_architecture_revised.pdf}%
+}{%
+  \fbox{\parbox[c][4cm][c]{0.9\linewidth}{\centering\textbf{[TO COMPLETE]} Revised cloud architecture diagram \texttt{../diagrams/cloud\_architecture\_revised.pdf}}}%
+}
+\caption{Revised AWS cloud architecture.}
+\label{fig:cloud-revised}
+\end{figure}
+
+\subsection{Changes from Delivery~3}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Cloud architecture changes from Delivery~3}
+\label{tab:cloud-changes}
+\begin{tabularx}{\textwidth}{|p{3.2cm}|p{3.6cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Change}} &
+\textcolor{white}{\textbf{Delivery~3}} &
+\textcolor{white}{\textbf{Final}} \\
+\hline
+Playback session store & None (Playback stateless) & DynamoDB \texttt{playback-sessions} per region, on-demand, TTL 24~h; accessed through the existing DynamoDB gateway endpoint (ADR-08). \\ \hline
+Streaming path & ``Video delivery handled by MediaConvert'' & CloudFront $\rightarrow$ S3 \texttt{media-streaming} with signed cookies issued by Playback; MediaConvert only in the ingestion flow (ADR-10). \\ \hline
+Reports & Subsection said Athena queries RDS & Weekly RDS snapshot export to S3 (Parquet) $\rightarrow$ Athena (already in the S3 and EventBridge tables of Delivery~3). \\ \hline
+Availability Zones & At least 2 AZs per VPC & 3 AZs per VPC; peak-window minimum tasks for static stability (Table~\ref{tab:static-stability}). \\ \hline
+Database connections & Direct connections from services to RDS & RDS Proxy for Membership, User Management and Payment. \\ \hline
+Membership database & RDS PostgreSQL Multi-AZ + read replica (BR) & Aurora PostgreSQL (writer + reader in another AZ). \\ \hline
+Membership validation & Synchronous call on every start & Short-lived cache in Playback with $\approx$5-min grace period. \\ \hline
+ALB health check & 15~s $\times$ 3 & 10~s $\times$ 2 for Catalog and Playback. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Compute, Network and Data Adjustments}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Compute:} Playback stays on Fargate (0.5~vCPU / 1~GB). \texttt{playback-task-role} adds \texttt{dynamodb:GetItem}, \texttt{PutItem}, \texttt{UpdateItem} and \texttt{Query} on the sessions table. Task counts are unchanged at normal load; the peak-window minimum rises from 419 to 630 tasks (Table~\ref{tab:static-stability}).
+    \item \textbf{Network:} each VPC adds a third set of subnets (public \texttt{/24}, application \texttt{/20}, data \texttt{/24}) and a third NAT Gateway; the \texttt{/16} CIDRs already have room. RDS Proxy endpoints live in the private data subnets with their own security group, which is the only one allowed on port 5432 of the database.
+    \item \textbf{Data:} new sessions table. Brazil peak: $\approx$5{,}230 starts/s (one write each) + $\approx$2{,}440 ends/s (one write each, same rate as the SQS summaries) $\approx$ 7{,}670 WRU/s, below the 40{,}000 default table quota. Membership moves to Aurora; the Brazil read replica becomes an Aurora reader.
+\end{itemize}
+
+\FloatBarrier
+
+% =====================================================================
+\section{Final Quantitative Analysis}
+\label{sec:quantitative}
+
+Task counts use the Delivery~3 formula $\text{Tasks} = \lceil \text{Load} / (\text{Capacity} \times 0.70) \rceil$, with the per-service shares and capacities of Delivery~3 (Catalog 40\%/400, Content Management 48\%/400, Playback 7\%/200, Membership 7\%/300, User Management 2\%/200 req/s per task). p95 values are the Delivery~1 targets, not measurements.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.35}
+\caption{Consolidated quantitative analysis (LatAm total)}
+\label{tab:quantitative}
+\begin{tabularx}{\textwidth}{|p{1.9cm}|p{1.9cm}|c|c|c|c|c|c|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Scenario}} &
+\textcolor{white}{\textbf{Requests/hour}} &
+\textcolor{white}{\textbf{Cat.}} &
+\textcolor{white}{\textbf{Cont.}} &
+\textcolor{white}{\textbf{Play.}} &
+\textcolor{white}{\textbf{Memb.}} &
+\textcolor{white}{\textbf{User}} &
+\textcolor{white}{\textbf{Total}} &
+\textcolor{white}{\textbf{Estimated p95}} \\
+\hline
+Normal & $\approx$122~M (33{,}850~req/s) & 49 & 59 & 17 & 12 & 5 & 142 & Normal targets: API $<$500~ms; catalog $<$1~s; recommendations $<$2~s; first frame $<$2.5~s. \\ \hline
+Peak & $\approx$364~M (101{,}000~req/s) & 145 & 174 & 51 & 34 & 15 & 419 & Peak targets: API $<$1~s; catalog $<$2~s; recommendations $<$4~s; first frame $<$5~s. \\ \hline
+Growth 20$\times$ (normal) & $\approx$2{,}437~M (677{,}000~req/s) & 968 & 1{,}161 & 339 & 226 & 97 & 2{,}791 & Normal targets, only if the quotas below are raised and the direct CloudFront $\rightarrow$ ALB path is used. \\ \hline
+Growth 20$\times$ (peak) & $\approx$7{,}272~M (2{,}020{,}000~req/s) & 2{,}886 & 3{,}463 & 1{,}010 & 674 & 289 & 8{,}322 & Peak targets, with the database changes of Delivery~3 (ElastiCache, Aurora, sharding). \\ \hline
+Failure A (peak) & $\approx$364~M & 144 & 174 & 51 & 34 & 15 & 418 & Within peak target; one lost task is $<$1\% of capacity for $\approx$2--3~min. \\ \hline
+Failure B, 2 AZs (peak) & $\approx$364~M & $\approx$72 & $\approx$87 & $\approx$25 & 17 & $\approx$7 & $\approx$210 & Temporarily above target for 2--5~min ($\approx$138\% of per-task capacity) until tasks are relaunched. \\ \hline
+Failure B, 3 AZs + static stability & $\approx$364~M & 145 & 174 & 51 & 34 & 15 & 419 & Within peak target (2 AZs remain at the 70\% design utilization). \\ \hline
+Failure C (peak) & $\approx$364~M & 145 & 174 & 51 & 34 & 15 & 419 & Catalog within target; new playbacks and payments fail for 1--2~min (failover), up to 5~min. \\ \hline
+\end{tabularx}
+\end{table}
+
+\noindent\textbf{Notes on the 20$\times$ scenario:}
+\begin{itemize}[leftmargin=*]
+    \item Delivery~3 estimated 8{,}380 tasks at 20$\times$ peak by multiplying 419 by 20; applying the formula directly gives 8{,}322. At 20$\times$ peak the five services need $\approx$7{,}336~vCPU (Catalog and Content Management 1~vCPU, the others 0.5~vCPU per task).
+    \item \textbf{Quotas to increase:} Fargate On-Demand vCPU quota per region; API Gateway regional limit of 10{,}000~req/s (exceeded by Catalog, Playback and User Management, hence the direct CloudFront $\rightarrow$ ALB path of Delivery~3); DynamoDB 40{,}000 read/write units per table (Brazil reads of the recommendations table grow to $\approx$89{,}700~RRU/s, the sessions table to $\approx$153{,}000~WRU/s, and the Recommendations Loader with 15 tasks writes $\approx$150{,}000 items/s); Lambda 1{,}000 concurrent executions per region (Payment at 20$\times$).
+    \item Per-region distribution keeps the Delivery~1 split (Brazil 74\%, Colombia 19\%, Chile 7\%).
+\end{itemize}
+
+\noindent\textbf{Failure scenarios --- degraded capacity, duration and impact:}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{A:} $-1$ task ($<$1\% at peak; up to 50\% only for services at the 2-task regional minimum, which still run below 100\% utilization). Duration $\approx$2--3~min. Impact: isolated retried errors.
+    \item \textbf{B:} $-50\%$ (2 AZs) or $-33\%$ (3 AZs) of tasks; $0\%$ with static stability. Duration 2--5~min. Impact: latency above peak targets and some 5xx without static stability; streaming unaffected.
+    \item \textbf{C:} compute intact; the affected database is unavailable for 60--120~s (failover) or up to 5~min. Impact: no new playbacks or payments; browsing and current playbacks continue.
+\end{itemize}
+
+% =====================================================================
+\section{Final Cost Breakdown}
+\label{sec:cost}
+
+Delivery~3 priced only the monitoring category. All other categories are left to complete with the AWS Pricing Calculator for the deployment regions.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Monthly cost by category (USD)}
+\label{tab:cost-final}
+\begin{tabularx}{\textwidth}{|X|p{3.0cm}|p{3.0cm}|p{3.6cm}|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Category}} &
+\textcolor{white}{\textbf{Initial load}} &
+\textcolor{white}{\textbf{20$\times$ growth}} &
+\textcolor{white}{\textbf{Source}} \\
+\hline
+Monitoring (CloudWatch, X-Ray, Synthetics) & 875.71 & 14{,}137.71 ($\approx$3{,}200 with reduced sampling) & Delivery~3, Cost Analysis \\ \hline
+Recommendations (Personalize, batch) & $\approx$8{,}800 & \textbf{[TO COMPLETE]} & Design decision (ADR-07) \\ \hline
+% TODO: price with the AWS Pricing Calculator (sa-east-1 and the CO/CL regions)
+Compute (Fargate, Lambda, ECR) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+Databases (RDS / Aurora, RDS Proxy, DynamoDB) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+Storage and CDN (S3, CloudFront) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+Networking (API Gateway, ALB, NAT, VPC endpoints, Route~53, WAF) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+Messaging and orchestration (SQS, EventBridge, Step Functions) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+Media and security (MediaConvert, Cognito, Secrets Manager, KMS) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+\textbf{Total} & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Cost of the Resilience Improvements}
+
+The 99.99\% target allows $\approx$4.3~min of downtime per month; RDS Multi-AZ (99.95\%) allows $\approx$21.6~min. Each improvement is justified against that gap.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.35}
+\caption{Resilience improvements: cost driver, monthly delta and justification}
+\label{tab:resilience-cost}
+\begin{tabularx}{\textwidth}{|p{2.8cm}|p{3.8cm}|p{2.2cm}|X|}
+\hline
+\rowcolor[HTML]{1F2937}
+\textcolor{white}{\textbf{Improvement}} &
+\textcolor{white}{\textbf{Cost driver}} &
+\textcolor{white}{\textbf{Delta (USD/month)}} &
+\textcolor{white}{\textbf{Justification}} \\
+\hline
+% TODO: fill deltas with the AWS Pricing Calculator
+Multi-AZ vs.\ Single-AZ (RDS) & Standby billed as a second instance of the same class ($\approx$2$\times$ instance-hours) and replicated storage & \textbf{[TO COMPLETE]} & Without it, an AZ or instance failure requires a restore (RTO $<$1~h), far above 4.3~min. \\ \hline
+RDS Proxy & Charged per vCPU of the database it serves & \textbf{[TO COMPLETE]} & Shortens the visible failover and avoids reconnection storms from hundreds of tasks. \\ \hline
+Aurora for Membership & Aurora instance and I/O pricing instead of RDS & \textbf{[TO COMPLETE]} & 99.99\% SLA for the service that gates every playback start. \\ \hline
+Third AZ & One more NAT Gateway per region (hourly + per GB) & \textbf{[TO COMPLETE]} & Lost capacity on AZ failure drops from 50\% to 33\%. \\ \hline
+Static stability (peak window) & $\approx$211 extra tasks during the 5-hour peak window & \textbf{[TO COMPLETE]} & No overload during an AZ failure at peak. \\ \hline
+Membership cache in Playback & Task memory only & $\approx$0 & Playback starts survive a 5-minute database outage. \\ \hline
+\end{tabularx}
+\end{table}
+
+\subsection{Prototype Cost}
+
+\begin{itemize}[leftmargin=*]
+    \item Covered by the free-plan credits (USD~120); a USD~10 budget alert was configured.
+    \item Usage stays within the always-free tiers: CloudFront (1~TB/month of data transfer and 10~M requests), Lambda and DynamoDB.
+    \item Actual cost: a few cents. Exact amount from AWS Billing: \textbf{[TO COMPLETE]}. % TODO: take the figure from Billing and Cost Management > Bills
+\end{itemize}
+
+% =====================================================================
+\section{Lessons Learned}
+\label{sec:lessons}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Streaming was the part most solved by managed services:} HLS + S3 + CloudFront, with no streaming code of our own. The real effort was in the IaC, the integration between services, and reproducibility.
+    \item \textbf{MediaConvert is not in the playback path.} In the prototype, encoding/transcoding was done manually with ffmpeg, which made this ingestion step visible; in production it must be automated.
+    \item \textbf{Playback needs state} (active sessions) to enforce business rules such as the screen limit. The check-then-insert approach of the prototype is not atomic; production needs conditional writes.
+    \item \textbf{Service limits changed the design:} $\approx$120{,}000 in-flight messages per SQS queue, 3{,}000~M training interactions in Personalize, and the cost of real-time inference ($\approx$USD~1.6~M/month).
+    \item \textbf{Validating first in a local emulator (Floci)} saved credits and errors, but the emulator differs from AWS (API URL format, CloudFront not reachable).
+    \item \textbf{New AWS accounts are pinned to a home region} through an SCP; the region must be checked before the first deployment.
+    \item \textbf{Lambda vs.\ Fargate:} Lambda speeds up a prototype, but it is not the right choice for constant, high traffic.
+    \item \textbf{What we would do differently:} implement the full vertical slice (SQS + worker), automate transcoding, and add signed cookies and multiple qualities (ABR).
+\end{itemize}
+
+% =====================================================================
+\section{Conclusions}
+\label{sec:conclusions}
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Load:} the architecture supports the specified load. Normal (142 tasks) and peak (419 tasks) fit the Fargate sizing with 30\% headroom; 20$\times$ growth requires 2{,}791--8{,}322 tasks, quota increases, and the database and ingress changes of Delivery~3 (Section~\ref{sec:quantitative}).
+    \item \textbf{Failures:} instance and AZ failures are absorbed automatically with RPO~0; a database outage stops new playbacks and payments but not browsing or current playbacks (Section~\ref{sec:resilience}). With 3 AZs, static stability, RDS Proxy, Aurora for Membership and the membership cache, none of the three scenarios needs to exceed the 4.3-minute budget.
+    \item \textbf{Acknowledged limitations:}
+    \begin{itemize}
+        \item RDS Multi-AZ has a 99.95\% SLA, below the 99.99\% target, for the services that stay on RDS.
+        \item The prototype covers only the streaming path (no SQS, worker, Cognito or signed cookies); capacities per task are still assumptions without load tests.
+        \item Most cost categories are not yet priced (Section~\ref{sec:cost}).
+    \end{itemize}
+    \item \textbf{Future work:}
+    \begin{itemize}
+        \item Complete the vertical slice: SQS queue and User Behavior worker, with Playback on Fargate.
+        \item Automate ingestion with MediaConvert (multiple renditions, ABR) and protect segments with CloudFront signed cookies.
+        \item Load-test the per-task capacities at the 1:1000 scale of Delivery~1 and price the full architecture.
+    \end{itemize}
+\end{itemize}
+
+\begin{thebibliography}{99}
+
+\bibitem{wmdefinition}
+G. Dangaich,
+``Mastering Performance Engineering- A Guide to Workload Modelling and Little's Law,”
+IBM Blog, 2024.
+Available:
+\url{https://community.ibm.com/community/user/blogs/gaurav-dangaich/2024/07/03/workload-modelling-and-littles-law}
+
+\bibitem{clickhouse2025}
+ClickHouse,
+``How Netflix Optimized Petabyte-Scale Logging with ClickHouse,”
+ClickHouse Blog, 2025.
+Available:
+\url{https://clickhouse.com/blog/netflix-petabyte-scale-logging}
+
+\bibitem{netflixspikes2024}
+Amazon Web Services,
+``NFX301: How Netflix Handles Sudden Load Spikes in the Cloud,”
+AWS re:Invent 2024.
+Available:
+\url{https://d1.awsstatic.com/onedam/marketing-channels/website/aws/en_US/events/approved/reinvent-2025/reinvent/2024/slides/nfx/NFX301_How-Netflix-handles-sudden-load-spikes-in-the-cloud.pdf}
+
+\bibitem{netflixviewingdata}
+S. Saxena,
+``How Netflix Stores 140 Million Hours of Viewing Data Per Day,”
+Peerlist.
+Available:
+\url{https://peerlist.io/saxenashikhil/articles/how-netflix-stores-140-million-hours-of-viewing-data-per-day}
+
+\bibitem{pingdom2026}
+Pingdom,
+``Netflix -- Uptime Statistics,”
+2026.
+Available:
+\url{https://stats.pingdom.com/xli6ofoyagge/495136}
+
+\bibitem{oschina2026}
+OSCHINA,
+``Analysis of CDN and Open Connect Technology Behind Netflix's Instant
+Playback Without Lag,”
+2026.
+Available:
+\url{https://my.oschina.net/emacs_7998601/blog/19561072}
+
+\bibitem{netflixhistory}
+Pros Global Inc.,
+``The History of Netflix: From DVD Rentals to Streaming Giant.”
+Available:
+\url{https://prosglobalinc.com/history-of-netflix/}
+
+\bibitem{netflixdatadeluge}
+Netflix Technology Blog,
+``Navigating the Netflix Data Deluge: The Imperative of Effective Data Management.”
+Available:
+\url{https://netflixtechblog.medium.com/navigating-the-netflix-data-deluge-the-imperative-of-effective-data-management-e39af70f81f7}
+
+\bibitem{concurrentstreams}
+ReddyBytes,
+``Netflix -- System Design Case Study,”
+GitHub.
+Available:
+\url{https://github.com/ReddyBytes/Python-DSA-API-Mastery/blob/main/04_System_Design_Mastery/22_case_studies/netflix.md}
+
+\bibitem{businessofapps2026}
+Business of Apps,
+``Netflix Statistics (2026).”
+Available:
+\url{https://www.businessofapps.com/data/netflix-statistics/}
+
+\end{thebibliography}
+
+\end{document}
