@@ -93,6 +93,7 @@ function openModal(manifestUrl, title) {
 }
 
 function closeModal() {
+  endSession(); // compute percentWatched before the player is reset
   modal.classList.add('hidden');
   document.title = 'StreamFlix';
 
@@ -102,8 +103,6 @@ function closeModal() {
   player.pause();
   player.removeAttribute('src');
   player.load();
-
-  endSession();
 }
 
 function endSession() {

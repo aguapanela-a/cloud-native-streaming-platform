@@ -114,6 +114,9 @@ def main():
     s_b, b_b = api_post(f"{api_url}/playback", {"userId": "user-basic", "videoId": "video03"})
     check(3, s_a == 200 and s_b == 409,
           f"first={s_a} second={s_b} error={b_b.get('error')}")
+    # Clean up so the test can be re-run (otherwise user-basic stays at its screen limit)
+    if s_a == 200:
+        api_post(f"{api_url}/playback/{b_a['sessionId']}/end", {"percentWatched": 0})
 
     # ── Step 4 ────────────────────────────────────────────────────────────────
     print("Step 4: user-inactive gets 403")

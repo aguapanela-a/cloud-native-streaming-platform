@@ -1,5 +1,4 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Transform: AWS::Serverless-2016-10-31
 Description: StreamFlix prototype – S3 · CloudFront · API Gateway · Lambda · DynamoDB
 
 Resources:
@@ -134,12 +133,12 @@ Resources:
 
   # ── Lambda ───────────────────────────────────────────────────────────────────
   PlaybackFunction:
-    Type: AWS::Serverless::Function
+    Type: AWS::Lambda::Function
     Properties:
       FunctionName: !Sub '${AWS::StackName}-playback'
       Handler: handler.lambda_handler
       Runtime: python3.12
-      CodeUri: ../src/playback
+      Code: ../src/playback
       Timeout: 10
       MemorySize: 256
       Role: !GetAtt LambdaRole.Arn
@@ -209,7 +208,7 @@ Outputs:
   CloudFrontDomain:
     Value: !GetAtt CloudFrontDistribution.DomainName
   ApiUrl:
-    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+    Value: !GetAtt HttpApi.ApiEndpoint
   MembershipsTableName:
     Value: !Ref MembershipsTable
   SessionsTableName:

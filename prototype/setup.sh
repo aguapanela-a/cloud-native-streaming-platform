@@ -45,6 +45,7 @@ aws_cmd cloudformation deploy \
   --template-file .build/packaged.yaml \
   --stack-name "$STACK_NAME" \
   --capabilities CAPABILITY_IAM \
+  --no-fail-on-empty-changeset \
   --region "$REGION"
 
 # ── 4. Read outputs ───────────────────────────────────────────────────────────

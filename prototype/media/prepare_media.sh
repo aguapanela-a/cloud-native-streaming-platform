@@ -23,22 +23,21 @@ for n in $(seq -w 1 12); do
   mkdir -p "$out_dir"
 
   echo "==> Transcoding video${n} → HLS..."
-  ffmpeg -i "$src" \
+  ffmpeg -y -loglevel warning -i "$src" \
     -c:v libx264 -preset fast -crf 23 \
     -c:a aac -b:a 128k \
     -vf "scale=-2:720" \
     -hls_time 6 \
     -hls_playlist_type vod \
     -hls_segment_filename "${out_dir}/segment%03d.ts" \
-    "${out_dir}/master.m3u8" \
-    -y -loglevel warning
+    "${out_dir}/master.m3u8"
 
   thumb="${THUMB_DIR}/video${n}.jpg"
   if [[ ! -f "$thumb" ]]; then
     echo "==> Extracting thumbnail for video${n}..."
-    ffmpeg -i "$src" -ss 5 -vframes 1 \
+    ffmpeg -y -loglevel warning -ss 5 -i "$src" -vframes 1 \
       -vf "scale=640:360" \
-      "$thumb" -y -loglevel warning
+      "$thumb"
   fi
 done
 
