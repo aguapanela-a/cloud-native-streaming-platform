@@ -1,0 +1,16 @@
+Reading stack outputs...
+  API : http://a00fc1ae64.execute-api.localhost.floci.io:4566
+  CDN : https://e0b1yuh2fwv609.cloudfront.net
+
+Step 1: user-standard starts video01
+  [PASS] Step 1: status=200 sessionId=b36b064d-6c89-4f64-8542-4501d346af96 manifestUrl=https://e0b1yuh2fwv609.cloudfront.net/videos/video01/master.m3u8
+Step 2: GET manifest from CloudFront
+  [PASS] Step 2: skipped (local mode — CloudFront not available)
+Step 3: user-basic tries 2 sessions (plan allows 1 → second must be 409)
+  [PASS] Step 3: first=200 second=409 error=Screen limit reached (1/1)
+Step 4: user-inactive gets 403
+  [PASS] Step 4: status=403 error=Inactive membership
+Step 5: end session from step 1 with percentWatched=80
+  [PASS] Step 5: status=200 body_status=ENDED
+Step 6: verify session in DynamoDB → status=ENDED, percentWatched=80
+  [PASS] Step 6: status=ENDED percentWatched=80
