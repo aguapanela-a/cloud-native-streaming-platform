@@ -77,6 +77,9 @@ def main():
         sys.exit(1)
 
     api_url      = outputs["ApiUrl"]
+    if endpoint_kwargs:  # Floci: use the local execute-api host
+        api_id  = api_url.split("//")[1].split(".")[0]
+        api_url = f"http://{api_id}.execute-api.localhost.floci.io:4566"
     cdn_domain   = outputs["CloudFrontDomain"]
     sessions_tbl = outputs.get("SessionsTableName", "")
 

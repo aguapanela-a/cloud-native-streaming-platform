@@ -63,6 +63,10 @@ get_output() {
 BUCKET_NAME=$(get_output BucketName)
 CDN_DOMAIN=$(get_output CloudFrontDomain)
 API_URL=$(get_output ApiUrl)
+if [[ -n "${AWS_ENDPOINT_URL:-}" ]]; then
+  API_ID=$(echo "$API_URL" | sed -E 's#https?://([^.]+)\..*#\1#')
+  API_URL="http://${API_ID}.execute-api.localhost.floci.io:4566"
+fi
 MEMBERSHIPS_TABLE=$(get_output MembershipsTableName)
 
 # ── 5. Generate config.js ─────────────────────────────────────────────────────
