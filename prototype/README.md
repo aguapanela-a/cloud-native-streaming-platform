@@ -57,6 +57,31 @@ dos2unix setup.sh teardown.sh media/prepare_media.sh
 chmod +x setup.sh teardown.sh media/prepare_media.sh
 ```
 
+## AWS account setup (real deployment)
+
+Skip this section if you only run locally with Floci.
+
+1. **Create a budget** (Billing and Cost Management → Budgets → *Monthly cost budget*,
+   e.g. USD 10) so you get an email alert before spending credits unexpectedly.
+2. **Create an IAM user for the CLI** (IAM → Users → Create user, e.g. `streamflix-deployer`,
+   no console access, policy `AdministratorAccess` for the prototype) and create an
+   **access key** for the *Command Line Interface* use case. Never commit the keys.
+3. **Find your account's home region.** New AWS accounts are created as a *project* that is
+   pinned to a home region; calls to other regions fail with
+   `explicit deny in a service control policy`. Check it at **settings.aws.com → Projects →
+   your project → Additional info → Region**.
+4. **Configure the CLI** (in a terminal without the Floci variables):
+
+   ```bash
+   unset AWS_ENDPOINT_URL AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+   aws configure                          # access key, secret, home region, json
+   export AWS_DEFAULT_REGION=us-east-2    # your home region — the scripts read this variable
+   aws sts get-caller-identity            # must show your real account ID
+   aws lambda list-functions --max-items 1   # regional check: must not return AccessDenied
+   ```
+
+   Add `export AWS_DEFAULT_REGION=<home-region>` to `~/.bashrc` so new terminals keep it.
+
 ## Step-by-step
 
 ### 1. Get the test videos
@@ -96,7 +121,13 @@ thumbnails and HLS files to S3 (with the correct content types), and seeds the
 `memberships` table. Prints the CloudFront URL and the API URL. Re-running it
 updates the stack and re-uploads the files.
 
-> On AWS, the CloudFront distribution takes several minutes to be created.
+> On AWS, the CloudFront distribution takes 5–15 minutes to be created; do not cancel
+> the script while it waits for the stack.
+
+**What gets deployed:** `infrastructure/template.yaml` is an AWS CloudFormation template.
+`setup.sh` packages the Lambda code (`aws cloudformation package`, using an artifacts
+bucket `streamflix-artifacts-<accountId>`), deploys the stack, and then uploads the
+files — CloudFormation creates the resources but does not upload content.
 
 ### 4. Open the web UI
 
@@ -105,6 +136,10 @@ Navigate to the `Web UI` URL printed by `setup.sh` (`https://<distribution>.clou
 - Select a test user in the top-right selector.
 - Click a title to start streaming.
 - Closing the player sends the end-session request (with the % watched).
+
+If the page does not load right after deploying, wait a few minutes (CloudFront
+propagation) and reload with Ctrl+Shift+R. Open the browser DevTools → **Network** tab
+while playing to see `master.m3u8` and the `segmentNNN.ts` files streamed from CloudFront.
 
 ### 5. Run the automated test
 
@@ -121,13 +156,40 @@ Runs 6 numbered steps and prints `[PASS]` / `[FAIL]` for each:
 5. End the session from step 1 with 80 % watched → 200
 6. The session in DynamoDB has `status=ENDED` and `percentWatched=80`
 
-### 6. Tear down
+### 6. Inspect the deployed resources
+
+In the AWS Console (select your home region, e.g. **US East (Ohio)**):
+
+- **CloudFormation → Stacks → `streamflix-proto`**
+  - **Resources**: every resource created by the template, with links to each console.
+  - **Events**: creation history. **Outputs**: CloudFront URL, API URL, bucket name.
+- **DynamoDB → Tables → `streamflix-proto-sessions` → Explore table items**: recorded sessions.
+- **Lambda → `streamflix-proto-playback` → Monitor**: invocations and CloudWatch logs.
+- **CloudFront** and **IAM** are global services (no region): the distribution and the
+  Lambda role appear there.
+
+From the terminal:
+
+```bash
+aws cloudformation describe-stack-resources --stack-name streamflix-proto \
+  --query "StackResources[].[LogicalResourceId,ResourceType,ResourceStatus]" --output table
+```
+
+> Resource Explorer also lists AWS default resources that exist in every account
+> (default VPC, subnets, security groups, MemoryDB/ElastiCache defaults, Athena
+> `AwsDataCatalog`, X-Ray group). They are not part of this prototype and cost nothing.
+> Filter by `tag:aws:cloudformation:stack-name=streamflix-proto` to see only the stack.
+
+### 7. Tear down
 
 ```bash
 ./teardown.sh
 ```
 
-Empties the S3 buckets and deletes the CloudFormation stack.
+Empties the S3 buckets and deletes the CloudFormation stack. Two items created outside
+the stack may remain (negligible cost): the artifacts bucket
+`streamflix-artifacts-<accountId>` and the log group `/aws/lambda/streamflix-proto-playback`.
+Delete them manually for a clean account.
 
 ---
 
