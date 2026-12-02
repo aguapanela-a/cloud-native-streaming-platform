@@ -1,0 +1,32 @@
+[
+  {
+    "PutRequest": {
+      "Item": {
+        "userId":     {"S": "user-basic"},
+        "plan":       {"S": "BASIC"},
+        "status":     {"S": "ACTIVE"},
+        "maxScreens": {"N": "1"}
+      }
+    }
+  },
+  {
+    "PutRequest": {
+      "Item": {
+        "userId":     {"S": "user-standard"},
+        "plan":       {"S": "STANDARD"},
+        "status":     {"S": "ACTIVE"},
+        "maxScreens": {"N": "2"}
+      }
+    }
+  },
+  {
+    "PutRequest": {
+      "Item": {
+        "userId":     {"S": "user-inactive"},
+        "plan":       {"S": "BASIC"},
+        "status":     {"S": "INACTIVE"},
+        "maxScreens": {"N": "1"}
+      }
+    }
+  }
+]

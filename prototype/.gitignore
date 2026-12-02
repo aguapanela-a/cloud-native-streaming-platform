@@ -1,0 +1,6 @@
+media/source/
+media/hls/
+client/web/config.js
+.build/
+__pycache__/
+*.pyc
