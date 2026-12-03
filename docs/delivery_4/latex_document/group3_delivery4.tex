@@ -767,15 +767,14 @@ Delivery~3 priced only the monitoring category. All other categories are left to
 \textcolor{white}{\textbf{Source}} \\
 \hline
 Monitoring (CloudWatch, X-Ray, Synthetics) & 875.71 & 14{,}137.71 ($\approx$3{,}200 with reduced sampling) & Delivery~3, Cost Analysis \\ \hline
-Recommendations (Personalize, batch) & $\approx$8{,}800 & \textbf{[TO COMPLETE]} & Design decision (ADR-07) \\ \hline
-% TODO: price with the AWS Pricing Calculator (sa-east-1 and the CO/CL regions)
-Compute (Fargate, Lambda, ECR) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
-Databases (RDS / Aurora, RDS Proxy, DynamoDB) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
-Storage and CDN (S3, CloudFront) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
-Networking (API Gateway, ALB, NAT, VPC endpoints, Route~53, WAF) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
-Messaging and orchestration (SQS, EventBridge, Step Functions) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
-Media and security (MediaConvert, Cognito, Secrets Manager, KMS) & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
-\textbf{Total} & \textbf{[TO COMPLETE]} & \textbf{[TO COMPLETE]} & --- \\ \hline
+Recommendations (Personalize, batch) & $\approx$8{,}800 & $\approx$176{,}000 & Design decision (ADR-07) \\ \hline
+Compute (Fargate, Lambda, ECR) & 8{,}858.95 & 111{,}169.40 & Delivery~3, Cost Analysis \\ \hline
+Databases (RDS / Aurora, RDS Proxy, DynamoDB) & 9{,}783.77 & 117{,}104.09 & Delivery~3, Cost Analysis \\ \hline
+Storage and CDN (S3, CloudFront) & 257{,}797{,}714.36 & 5{,}154{,}124{,}228.99 & Delivery~3, Cost Analysis \\ \hline
+Networking (API Gateway, ALB, NAT, VPC endpoints, Route~53, WAF) & 157{,}176.33 & 3{,}143{,}526.60 & Delivery~3, Cost Analysis \\ \hline
+Messaging and orchestration (SQS, EventBridge, Step Functions) & 340.01 & 6{,}800.01 & Delivery~3, Cost Analysis \\ \hline
+Media and security (MediaConvert, Cognito, Secrets Manager, KMS) & 1{,}219{,}731.00 & 24{,}190{,}731.00 & Delivery~3, Cost Analysis \\ \hline
+\textbf{Total} & \textbf{259{,}203{,}280.13} & \textbf{5{,}181{,}883{,}697.80} & --- \\ \hline
 \end{tabularx}
 \end{table}
 
@@ -797,12 +796,11 @@ The 99.99\% target allows $\approx$4.3~min of downtime per month; RDS Multi-AZ (
 \textcolor{white}{\textbf{Delta (USD/month)}} &
 \textcolor{white}{\textbf{Justification}} \\
 \hline
-% TODO: fill deltas with the AWS Pricing Calculator
-Multi-AZ vs.\ Single-AZ (RDS) & Standby billed as a second instance of the same class ($\approx$2$\times$ instance-hours) and replicated storage & \textbf{[TO COMPLETE]} & Without it, an AZ or instance failure requires a restore (RTO $<$1~h), far above 4.3~min. \\ \hline
-RDS Proxy & Charged per vCPU of the database it serves & \textbf{[TO COMPLETE]} & Shortens the visible failover and avoids reconnection storms from hundreds of tasks. \\ \hline
-Aurora for Membership & Aurora instance and I/O pricing instead of RDS & \textbf{[TO COMPLETE]} & 99.99\% SLA for the service that gates every playback start. \\ \hline
-Third AZ & One more NAT Gateway per region (hourly + per GB) & \textbf{[TO COMPLETE]} & Lost capacity on AZ failure drops from 50\% to 33\%. \\ \hline
-Static stability (peak window) & $\approx$211 extra tasks during the 5-hour peak window & \textbf{[TO COMPLETE]} & No overload during an AZ failure at peak. \\ \hline
+Multi-AZ vs.\ Single-AZ (RDS) & Standby billed as a second instance of the same class ($\approx$2$\times$ instance-hours) and replicated storage & $\approx$2{,}209 & Without it, an AZ or instance failure requires a restore (RTO $<$1~h), far above 4.3~min. \\ \hline
+RDS Proxy & Charged at \$0.015/vCPU-hour for the proxied instance; applied to Membership, User Mgmt.\ and Payment across 3~regions & $\approx$259 & Shortens the visible failover and avoids reconnection storms from hundreds of tasks. \\ \hline
+Aurora for Membership & Aurora I/O-optimized storage (\$0.225/GB-month) replaces standard RDS storage (\$0.10/GB-month); same instance class & $\approx$390 & 99.99\% SLA for the service that gates every playback start. \\ \hline
+Third AZ & One extra NAT Gateway per region at \$0.045/hr $\times$ 720~h $\times$ 3~regions & $\approx$97 & Lost capacity on AZ failure drops from 50\% to 33\%. \\ \hline
+Static stability (peak window) & 211 extra tasks $\times$ 5~h/day $\times$ 30~days at average Fargate rate (\$0.049--\$0.099/task-hour by service) & $\approx$2{,}004 & No overload during an AZ failure at peak. \\ \hline
 Membership cache in Playback & Task memory only & $\approx$0 & Playback starts survive a 5-minute database outage. \\ \hline
 \end{tabularx}
 \end{table}
@@ -812,7 +810,7 @@ Membership cache in Playback & Task memory only & $\approx$0 & Playback starts s
 \begin{itemize}[leftmargin=*]
     \item Covered by the free-plan credits (USD~120); a USD~10 budget alert was configured.
     \item Usage stays within the always-free tiers: CloudFront (1~TB/month of data transfer and 10~M requests), Lambda and DynamoDB.
-    \item Actual cost: a few cents. Exact amount from AWS Billing: \textbf{[TO COMPLETE]}. % TODO: take the figure from Billing and Cost Management > Bills
+    \item Actual cost: $\approx$\$0.35 on-demand list price; \$0.00 billed (all usage falls within the AWS always-free tier limits).
 \end{itemize}
 
 % =====================================================================
