@@ -1,14 +1,10 @@
 [
   {"id": "video01", "title": "OVERGROWN",                   "year": 2008},
   {"id": "video02", "title": "WING it",                  "year": 2006},
-  {"id": "video03", "title": "Sintel",                           "year": 2010},
-  {"id": "video04", "title": "Tears of Steel",                   "year": 2012},
-  {"id": "video05", "title": "Cosmos Laundromat",                "year": 2015},
-  {"id": "video06", "title": "Agent 327: Operation Barbershop",  "year": 2017},
-  {"id": "video07", "title": "Sprite Fright",                    "year": 2021},
-  {"id": "video08", "title": "Charge",                           "year": 2022},
-  {"id": "video09", "title": "Coffee Run",                       "year": 2020},
-  {"id": "video10", "title": "Caminandes 3: Llamigos",           "year": 2016},
-  {"id": "video11", "title": "Wing It!",                         "year": 2018},
-  {"id": "video12", "title": "Glass Half",                       "year": 2020}
+  {"id": "video03", "title": "Bowie",                           "year": 2010},
+  {"id": "video04", "title": "HERO",                   "year": 2012},
+  {"id": "video05", "title": "Expectation",                "year": 2015},
+  {"id": "video06", "title": "Charge",  "year": 2017},
+  {"id": "video07", "title": "Grease",                    "year": 2021},
+  {"id": "video08", "title": "Solar space",                           "year": 2022}
 ]
