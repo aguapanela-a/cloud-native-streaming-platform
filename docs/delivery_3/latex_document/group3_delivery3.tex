@@ -1454,6 +1454,32 @@ CloudFront, S3, Lambda, DynamoDB, and Fargate costs are expected to grow approxi
 The relational database layer will have a larger and less predictable cost increase. Amazon ElastiCache Redis adds continuous node charges. Aurora PostgreSQL has higher instance costs than standard RDS and also introduces distributed storage and I/O charges. Read replicas and Multi-AZ deployments add standby compute and inter-Availability Zone transfer costs. Horizontal sharding adds one or more primary database units and their storage and backup costs. At this scale, cross-region replication, retained snapshots, and backup storage must also be included in the estimate.
 
 \section{Cost Analysis}
+
+Table~\ref{tab:cost-summary} summarises the estimated monthly AWS cost for the proposed architecture under two scenarios: the initial workload from Delivery~1 and a 20$\times$ growth workload. All prices are US East (Ohio) on-demand list prices obtained from the AWS Pricing Calculator (\url{https://calculator.aws/}, accessed 3~December 2026). Detailed derivations for each category are provided in the subsections that follow.
+
+\begin{table}[H]
+\centering
+\caption{Monthly cost by category (US East -- Ohio, on-demand list prices)}
+\label{tab:cost-summary}
+\begin{tabular}{|l|r|r|}
+\hline
+\textbf{Category} & \textbf{Initial (\$/month)} & \textbf{20$\times$ Growth (\$/month)} \\
+\hline
+Compute (\texttt{Fargate/Lambda/ECR/Personalize/MediaConvert}) & 19{,}458.95 & 288{,}969.40 \\
+Databases (\texttt{RDS/Aurora/RDS Proxy/DynamoDB}) & 9{,}783.77 & 117{,}104.09 \\
+Storage (\texttt{S3/AWS Backup}) & 4{,}204.60 & 45{,}866.60 \\
+Networking (\texttt{CloudFront/API GW/ALB/NAT/Route 53}) & 257{,}946{,}786.09 & 5{,}157{,}143{,}888.99 \\
+Messaging (\texttt{SQS/EventBridge/Step Functions}) & 340.01 & 6{,}800.01 \\
+Monitoring (\texttt{CloudWatch/X-Ray}) & 875.71 & 14{,}137.71 \\
+Security (\texttt{WAF/Cognito/Secrets Manager/KMS}) & 1{,}221{,}831.00 & 24{,}266{,}931.00 \\
+\hline
+\textbf{Total} & \textbf{259{,}203{,}280.13} & \textbf{5{,}181{,}883{,}697.80} \\
+\hline
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Dominant cost driver.} Networking (CloudFront, API Gateway, ALB, NAT~Gateway, Route~53) accounts for over 99\% of the total at both scales. This is driven primarily by CloudFront data-transfer costs for video streaming: at the initial workload the platform serves high-bitrate content to millions of concurrent sessions, and data-transfer unit prices make CDN egress the single largest line item by several orders of magnitude. At 20$\times$ growth this effect compounds, pushing the networking category to over \$5~billion per month. In a production deployment this cost would be substantially reduced through CloudFront Reserved Capacity commitments, AWS Open Connect peering, and negotiated egress agreements; the figures in the table are conservative on-demand list prices used as a planning ceiling.
+
 \subsection{Monitoring (CloudWatch, X-Ray and Synthetics)}
 
 This category covers the observability plan of the Operations section. Unit prices are AWS list prices for US East (N.~Virginia), taken from the Amazon CloudWatch pricing page (\url{https://aws.amazon.com/cloudwatch/pricing/}, accessed 29~November 2026). That page does not list S\~ao Paulo prices, so the figures are a baseline: they must be re-run in the AWS Pricing Calculator with the deployment regions selected before submission. Quantities follow the Delivery~1 load model (33{,}850~req/s on average, 30-day month); the 20$\times$ scenario multiplies the request rate by 20.

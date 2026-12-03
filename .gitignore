@@ -217,4 +217,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-docs/delivery_3/context/.venv/
+docs/delivery_3/context/
+.venv/
